@@ -70,8 +70,9 @@ Key API: `InstantFromTime`, `UnixSeconds`, `UnixMillis`, `UnixNanos`, `Std`, `Un
 The string is the only instant wire fact. `UnixNano()` and `UnixMilli()` return
 `(int64, error)` and match `ErrOverflow` when the selected scalar precision
 cannot represent the instant; millisecond projection deliberately discards
-sub-millisecond precision. Marshal rejects an instant whose UTC year cannot be
-represented by the matching RFC3339 decoder.
+sub-millisecond precision. Marshal validates the native time before formatting.
+It returns `ErrOverflow` for UTC years outside `0000..9999` and
+`ErrInvalidFormat` for nanoseconds outside `0..999999999`.
 Instant decode accepts RFC 3339 numeric offsets because they identify the same
 absolute value; marshal normalizes every accepted instant to UTC with `Z`.
 The JSON instant profile is `YYYY-MM-DDTHH:MM:SS[.fraction](Z|±HH:MM)`:

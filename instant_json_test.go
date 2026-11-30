@@ -2,6 +2,7 @@ package gotime
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"testing"
 	"time"
@@ -87,6 +88,25 @@ func TestInstantMarshalJSON_RejectsUnparseableYear(t *testing.T) {
 	var te *TimeError
 	if !errors.As(err, &te) || te.Hint == "" {
 		t.Fatalf("Marshal(year 10000) error = %#v, want TimeError with hint", err)
+	}
+}
+
+func TestInstantMarshalJSON_RejectsOutOfRangeNanoseconds(t *testing.T) {
+	t.Parallel()
+
+	data, err := (time.Time{}).MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The binary encoding stores nanoseconds after the version byte and seconds.
+	binary.BigEndian.PutUint32(data[9:13], 1_000_000_000)
+	var native time.Time
+	if err := native.UnmarshalBinary(data); err != nil || native.Nanosecond() < 1_000_000_000 {
+		t.Skip("time.Time.UnmarshalBinary did not preserve out-of-range nanoseconds")
+	}
+	got, err := json.Marshal(InstantFromTime(native))
+	if !errors.Is(err, ErrInvalidFormat) {
+		t.Fatalf("Marshal() = %q, %v; want ErrInvalidFormat", got, err)
 	}
 }
 

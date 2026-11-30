@@ -173,17 +173,15 @@ func (i Instant) wireISO() (string, error) {
 	if err := i.validateWireDomain(); err != nil {
 		return "", err
 	}
-	t := i.t.UTC()
-	iso := t.Format(time.RFC3339Nano)
-	if _, err := time.Parse(time.RFC3339Nano, iso); err != nil {
+	if nanos := i.t.Nanosecond(); nanos < 0 || nanos >= int(time.Second) {
 		return "", newTimeError(
 			ErrInvalidFormat,
-			"instant cannot be represented by the RFC3339 wire format",
-			iso,
-			"marshal an instant that has a canonical RFC3339 UTC representation",
+			"instant nanosecond is outside the supported wire domain",
+			fmt.Sprintf("nanosecond=%d", nanos),
+			"marshal an instant whose nanosecond field is between 0 and 999999999",
 		)
 	}
-	return iso, nil
+	return i.t.UTC().Format(time.RFC3339Nano), nil
 }
 
 // UnmarshalJSON decodes the instant from a JSON string
