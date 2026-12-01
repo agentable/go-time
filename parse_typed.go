@@ -112,10 +112,10 @@ func parseResultError(r ParseResult, want Kind) error {
 			ErrIncompatibleTypes,
 			"parsed value has a different kind than the typed parser expected",
 			r.Input,
-			"input parsed as "+string(r.kind)+", call "+parseFunctionForKind(r.kind)+" instead",
+			"input parsed as "+string(r.kind)+", call "+parserName(r.kind)+" instead",
 		)
 	case StatusAmbiguous:
-		hint, sentinel := ambiguousErrorForResult(r)
+		hint, sentinel := ambiguityDetails(r)
 		return newTimeError(
 			sentinel,
 			"input is ambiguous; inspect Parse(...).Candidates to choose",
@@ -142,7 +142,7 @@ func parseResultError(r ParseResult, want Kind) error {
 	}
 }
 
-func ambiguousErrorForResult(r ParseResult) (string, error) {
+func ambiguityDetails(r ParseResult) (string, error) {
 	switch r.ambiguity {
 	case ambiguityDuplicateTime:
 		return "call Parse to inspect candidates and choose the intended offset", ErrDuplicateTime
@@ -153,7 +153,7 @@ func ambiguousErrorForResult(r ParseResult) (string, error) {
 	}
 }
 
-func parseFunctionForKind(k Kind) string {
+func parserName(k Kind) string {
 	switch k {
 	case KindInstant:
 		return "ParseInstant"

@@ -41,11 +41,11 @@ func tryParseNatural(input string, cfg *config) (ParseResult, bool) {
 			"natural language expression requires a zone for its calendar reference",
 			"pass WithZone with the IANA zone used to interpret the reference instant"), true
 	}
-	return naturalResultToParseResult(input, &r, cfg), true
+	return resultFromNatural(input, &r, cfg), true
 }
 
-// naturalResultToParseResult maps a natural.Result to a ParseResult.
-func naturalResultToParseResult(input string, r *natural.Result, cfg *config) ParseResult {
+// resultFromNatural converts the civil parse into the package's result.
+func resultFromNatural(input string, r *natural.Result, cfg *config) ParseResult {
 	switch r.Kind {
 	case natural.KindDate:
 		if msg := validateDateComponents(r.Year, int(r.Month), r.Day); msg != "" {

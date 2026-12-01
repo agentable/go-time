@@ -29,24 +29,24 @@ type mapping struct {
 
 func main() {
 	var xmlPath string
-	var sourceLockPath string
+	var lockPath string
 	var outPath string
 	flag.StringVar(&xmlPath, "xml", "", "path to a pinned CLDR windowsZones.xml")
-	flag.StringVar(&sourceLockPath, "source-lock", "internal/zone/sources.json", "path to timezone generator source lock")
+	flag.StringVar(&lockPath, "source-lock", "internal/zone/sources.json", "path to timezone generator source lock")
 	flag.StringVar(&outPath, "out", "internal/zone/windows.go", "output Go file")
 	flag.Parse()
 
-	if err := run(xmlPath, sourceLockPath, outPath); err != nil {
+	if err := run(xmlPath, lockPath, outPath); err != nil {
 		fmt.Fprintf(os.Stderr, "genwindows: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(xmlPath, sourceLockPath, outPath string) error {
+func run(xmlPath, lockPath, outPath string) error {
 	if xmlPath == "" {
 		return errors.New("-xml is required")
 	}
-	lock, err := genlock.Load(sourceLockPath)
+	lock, err := genlock.Load(lockPath)
 	if err != nil {
 		return err
 	}

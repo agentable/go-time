@@ -245,14 +245,14 @@ func (r *ParseResult) UnmarshalJSON([]byte) error {
 func (r ParseResult) validateWire() error {
 	switch r.status {
 	case StatusResolved:
-		if !knownParseResultKind(r.kind) {
+		if !isKnownKind(r.kind) {
 			return newTimeError(ErrInvalidFormat,
 				fmt.Sprintf("resolved ParseResult has unknown kind %q", r.kind),
 				r.Input,
 				"call Parse to obtain a result with a concrete value")
 		}
 	case StatusAmbiguous:
-		if !knownParseResultKind(r.kind) {
+		if !isKnownKind(r.kind) {
 			return newTimeError(ErrInvalidFormat,
 				fmt.Sprintf("ambiguous ParseResult has unknown kind %q", r.kind),
 				r.Input,
@@ -289,7 +289,7 @@ func (r ParseResult) validateWire() error {
 	return nil
 }
 
-func knownParseResultKind(kind Kind) bool {
+func isKnownKind(kind Kind) bool {
 	switch kind {
 	case KindInstant, KindDateTime, KindLocalDateTime, KindDate,
 		KindTime, KindDuration, KindPeriod, KindInterval:

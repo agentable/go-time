@@ -557,7 +557,7 @@ func TestParse_Natural_ChineseNumericAndOverflow(t *testing.T) {
 	}
 }
 
-func TestNaturalResultToParseResultRejectsUnknownErrorKind(t *testing.T) {
+func TestNaturalResultRejectsUnknownErrorKind(t *testing.T) {
 	t.Parallel()
 
 	r := natural.Result{
@@ -566,7 +566,7 @@ func TestNaturalResultToParseResultRejectsUnknownErrorKind(t *testing.T) {
 		ErrMessage: "unknown internal failure",
 		ErrHint:    "do not expose this hint",
 	}
-	got := naturalResultToParseResult("input", &r, &config{})
+	got := resultFromNatural("input", &r, &config{})
 	if got.Status() != StatusInvalid || got.Error == nil {
 		t.Fatalf("result = %#v, want invalid result with error", got)
 	}

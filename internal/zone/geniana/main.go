@@ -22,24 +22,24 @@ import (
 
 func main() {
 	var zoneTabPath string
-	var sourceLockPath string
+	var lockPath string
 	var outPath string
 	flag.StringVar(&zoneTabPath, "zone-tab", "", "path to IANA zone.tab")
-	flag.StringVar(&sourceLockPath, "source-lock", "internal/zone/sources.json", "path to timezone generator source lock")
+	flag.StringVar(&lockPath, "source-lock", "internal/zone/sources.json", "path to timezone generator source lock")
 	flag.StringVar(&outPath, "out", "internal/zone/catalog.go", "output Go file")
 	flag.Parse()
 
-	if err := run(zoneTabPath, sourceLockPath, outPath); err != nil {
+	if err := run(zoneTabPath, lockPath, outPath); err != nil {
 		fmt.Fprintf(os.Stderr, "geniana: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-func run(zoneTabPath, sourceLockPath, outPath string) error {
+func run(zoneTabPath, lockPath, outPath string) error {
 	if zoneTabPath == "" {
 		return errors.New("-zone-tab is required")
 	}
-	lock, err := genlock.Load(sourceLockPath)
+	lock, err := genlock.Load(lockPath)
 	if err != nil {
 		return err
 	}
