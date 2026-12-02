@@ -1,0 +1,233 @@
+package gotime
+
+import (
+	"errors"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+)
+
+func TestNewPeriod(t *testing.T) {
+	t.Parallel()
+
+	got := NewPeriod(1, -2, 3)
+	want := Period{Years: 1, Months: -2, Days: 3}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("NewPeriod() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestPeriod_ConstructorsUseInt32(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		got  Period
+		want Period
+	}{
+		{name: "years", got: Years(math.MaxInt32), want: Period{Years: math.MaxInt32}},
+		{name: "months", got: Months(math.MinInt32), want: Period{Months: math.MinInt32}},
+		{name: "days", got: Days(math.MaxInt32), want: Period{Days: math.MaxInt32}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if diff := cmp.Diff(tc.want, tc.got); diff != "" {
+				t.Errorf("Period constructor mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestPeriod_Days(t *testing.T) {
+	if Days(1).Days != 1 {
+		t.Errorf("Days(1).Days = %v, want 1", Days(1).Days)
+	}
+	if Days(7).Days != 7 {
+		t.Errorf("Days(7).Days = %v, want 7", Days(7).Days)
+	}
+}
+
+func TestPeriod_ComponentArithmetic(t *testing.T) {
+	t.Parallel()
+
+	base := Period{Years: 1, Months: -2, Days: 3}
+	other := Period{Years: -4, Months: 5, Days: -6}
+	got, err := base.Sub(other)
+	if err != nil {
+		t.Fatalf("Sub() error = %v", err)
+	}
+	want := Period{Years: 5, Months: -7, Days: 9}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("Sub() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestPeriod_Add(t *testing.T) {
+	t.Parallel()
+
+	got, err := (Period{Years: 1, Months: -2, Days: 3}).Add(Period{Years: -4, Months: 5, Days: -6})
+	if err != nil {
+		t.Fatalf("Add() error = %v", err)
+	}
+	want := Period{Years: -3, Months: 3, Days: -3}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("Add() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestPeriod_Negate(t *testing.T) {
+	t.Parallel()
+
+	got, err := (Period{Years: 1, Months: -2, Days: 3}).Negate()
+	if err != nil {
+		t.Fatalf("Negate() error = %v", err)
+	}
+	want := Period{Years: -1, Months: 2, Days: -3}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("Negate() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestPeriod_NegateOverflow(t *testing.T) {
+	t.Parallel()
+
+	_, err := (Period{Years: math.MinInt32}).Negate()
+	if !errors.Is(err, ErrOverflow) {
+		t.Fatalf("Period{Years: math.MinInt32}.Negate() error = %v, want ErrOverflow", err)
+	}
+	var te *TimeError
+	if !errors.As(err, &te) {
+		t.Fatalf("Negate() error type = %T, want *TimeError", err)
+	}
+	if te.Hint == "" {
+		t.Fatal("Negate() error Hint is empty")
+	}
+}
+
+func TestPeriod_AddOverflow(t *testing.T) {
+	t.Parallel()
+
+	_, err := (Period{Months: math.MaxInt32}).Add(Period{Months: 1})
+	if !errors.Is(err, ErrOverflow) {
+		t.Fatalf("Period{Months: math.MaxInt32}.Add(Months(1)) error = %v, want ErrOverflow", err)
+	}
+	var te *TimeError
+	if !errors.As(err, &te) || te.Hint == "" {
+		t.Fatalf("Add() error = %#v, want *TimeError with Hint", err)
+	}
+}
+
+func TestPeriod_SubOverflow(t *testing.T) {
+	t.Parallel()
+
+	_, err := (Period{Days: math.MinInt32}).Sub(Period{Days: 1})
+	if !errors.Is(err, ErrOverflow) {
+		t.Fatalf("Period{Days: math.MinInt32}.Sub(Days(1)) error = %v, want ErrOverflow", err)
+	}
+	var te *TimeError
+	if !errors.As(err, &te) || te.Hint == "" {
+		t.Fatalf("Sub() error = %#v, want *TimeError with Hint", err)
+	}
+}
+
+func TestPeriod_AbsOverflow(t *testing.T) {
+	t.Parallel()
+
+	_, err := (Period{Months: math.MinInt32}).Abs()
+	if !errors.Is(err, ErrOverflow) {
+		t.Fatalf("Period{Months: math.MinInt32}.Abs() error = %v, want ErrOverflow", err)
+	}
+	var te *TimeError
+	if !errors.As(err, &te) || te.Hint == "" {
+		t.Fatalf("Abs() error = %#v, want *TimeError with Hint", err)
+	}
+}
+
+func TestPeriod_Abs(t *testing.T) {
+	t.Parallel()
+
+	got, err := (Period{Years: -1, Months: 2, Days: -3}).Abs()
+	if err != nil {
+		t.Fatalf("Abs() error = %v", err)
+	}
+	want := Period{Years: 1, Months: 2, Days: 3}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Fatalf("Abs() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestPeriod_MixedSignsCalendarDirection(t *testing.T) {
+	t.Parallel()
+	start, err := NewDate(2026, time.January, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end, err := start.Add(Period{Months: 1, Days: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end.String() != "2026-01-31" || end.Compare(start) <= 0 {
+		t.Fatalf("mixed-sign period moved %v to %v, want 2026-01-31", start, end)
+	}
+}
+
+func TestPeriod_CanonicalText(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		p    Period
+		want string
+	}{
+		{name: "zero", p: Period{}, want: "P0D"},
+		{name: "date fields", p: Period{Years: 1, Months: 2, Days: 3}, want: "P1Y2M3D"},
+		{name: "all negative", p: Period{Years: -1, Months: -2, Days: -3}, want: "-P1Y2M3D"},
+		{name: "mixed signs", p: Period{Years: 1, Months: -2, Days: 3}, want: "P+1Y-2M+3D"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := tc.p.String(); got != tc.want {
+				t.Errorf("String() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPeriod_String(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		p    Period
+	}{
+		{name: "zero", p: Period{}},
+		{name: "positive fields", p: Period{Years: 1, Months: 2, Days: 3}},
+		{name: "all negative", p: Period{Months: -2, Days: -3}},
+		{name: "mixed signs", p: Period{Years: 1, Months: -2, Days: 3}},
+		{name: "minimum component", p: Period{Years: math.MinInt32}},
+		{name: "mixed minimum component", p: Period{Years: math.MinInt32, Months: 1}},
+	}
+	seen := make(map[string]Period, len(tests))
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.p.String()
+			parsed, err := ParsePeriod(got)
+			if err != nil {
+				t.Fatalf("ParsePeriod(String()) error = %v", err)
+			}
+			if diff := cmp.Diff(tc.p, parsed); diff != "" {
+				t.Errorf("ParsePeriod(String()) mismatch (-want +got):\n%s", diff)
+			}
+			if previous, ok := seen[got]; ok {
+				t.Fatalf("String() collision for %#v and %#v: %q", previous, tc.p, got)
+			}
+			seen[got] = tc.p
+		})
+	}
+}
