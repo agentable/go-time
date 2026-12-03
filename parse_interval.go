@@ -22,26 +22,26 @@ func parseInterval(input string, cfg *config) ParseResult {
 		return invalidResult(input, ErrInvalidFormat, "interval cannot have two duration components",
 			"Use ISO 8601 interval format: start/end, start/duration, or duration/end")
 	}
-	var sr, er ParseResult
+	var start, end ParseResult
 	if startIsDur {
-		sr = parseIntervalDuration(input, left)
+		start = parseIntervalDuration(input, left)
 	} else {
-		sr = parseIntervalBoundary(input, left, "start", cfg)
+		start = parseIntervalBoundary(input, left, "start", cfg)
 	}
 	if endIsDur {
-		er = parseIntervalDuration(input, right)
+		end = parseIntervalDuration(input, right)
 	} else {
-		er = parseIntervalBoundary(input, right, "end", cfg)
+		end = parseIntervalBoundary(input, right, "end", cfg)
 	}
-	if sr.status == StatusInvalid {
-		return sr
+	if start.status == StatusInvalid {
+		return start
 	}
-	if er.status == StatusInvalid {
-		return er
+	if end.status == StatusInvalid {
+		return end
 	}
 
 	var candidates []ParseResult
-	starts, ends := intervalPartCandidates(sr), intervalPartCandidates(er)
+	starts, ends := intervalPartCandidates(start), intervalPartCandidates(end)
 	for si := range starts {
 		for ei := range ends {
 			iv, err := intervalFromParts(starts[si], ends[ei])
@@ -52,7 +52,7 @@ func parseInterval(input string, cfg *config) ParseResult {
 				return ParseResult{status: StatusInvalid, Input: input, Error: newTimeErrorWithCause(
 					err, nil, "cannot construct interval", input, "use absolute endpoints and a non-negative duration whose result can be represented")}
 			}
-			candidate := intervalParseResult(input, cfg, starts[si], ends[ei])
+			candidate := intervalResult(input, cfg, starts[si], ends[ei])
 			candidate.interval = iv
 			candidates = append(candidates, candidate)
 		}
@@ -72,7 +72,7 @@ func parseInterval(input string, cfg *config) ParseResult {
 	case 1:
 		return candidates[0]
 	default:
-		r := intervalParseResult(input, cfg, sr, er)
+		r := intervalResult(input, cfg, start, end)
 		r.status = StatusAmbiguous
 		r.Candidates = candidates
 		r.ambiguity = ambiguityDuplicateTime
@@ -191,7 +191,7 @@ func toInstant(r *ParseResult) (Instant, bool) {
 	}
 }
 
-func intervalParseResult(input string, cfg *config, start, end ParseResult) ParseResult {
+func intervalResult(input string, cfg *config, start, end ParseResult) ParseResult {
 	r := resolvedResult(input, KindInterval, cfg)
 	r.HasZone = start.HasZone || end.HasZone
 	for _, part := range []*ParseResult{&start, &end} {
