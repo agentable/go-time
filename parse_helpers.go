@@ -125,7 +125,7 @@ func hasTruncatedFraction(s string) bool {
 	return idx >= 0 && len(s[idx+1:]) > 9
 }
 
-func parseFracNano(frac string) (int, bool) {
+func parseSecondFraction(frac string) (int, bool) {
 	if frac == "" {
 		return 0, false
 	}

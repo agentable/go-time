@@ -68,7 +68,7 @@ func tryParseDateTimeNoOffset(input string, cfg *config) (ParseResult, bool) {
 	if len(tp) >= 3 {
 		secStr := tp[2]
 		if idx := strings.IndexAny(secStr, ".,"); idx >= 0 {
-			ns, truncated = parseFracNano(secStr[idx+1:])
+			ns, truncated = parseSecondFraction(secStr[idx+1:])
 			secStr = secStr[:idx]
 		}
 		sec = atoi(secStr)
@@ -184,7 +184,7 @@ func tryParseCompactDateTime(input string, cfg *config) (ParseResult, bool) {
 		if m[4] == "" {
 			return invalidResult(input, ErrInvalidFormat, "fraction requires an explicit seconds component", "write seconds before the fraction, e.g. 20260327T133000.5"), true
 		}
-		nsec, truncated = parseFracNano(m[5])
+		nsec, truncated = parseSecondFraction(m[5])
 	}
 	if msg := validateDateComponents(year, mon, day); msg != "" {
 		return invalidResult(input, ErrInvalidDate, msg,
