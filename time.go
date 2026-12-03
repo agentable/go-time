@@ -61,8 +61,7 @@ func (t Time) IsZero() bool {
 	return t.hour == 0 && t.minute == 0 && t.second == 0 && t.nanosecond == 0
 }
 
-// toNano converts the clock time to nanoseconds since midnight for comparison.
-func (t Time) toNano() int64 {
+func (t Time) nanosSinceMidnight() int64 {
 	return int64(t.hour)*int64(time.Hour) +
 		int64(t.minute)*int64(time.Minute) +
 		int64(t.second)*int64(time.Second) +
@@ -77,12 +76,12 @@ func (t Time) Equal(other Time) bool {
 
 // Before reports whether t is before other.
 func (t Time) Before(other Time) bool {
-	return t.toNano() < other.toNano()
+	return t.nanosSinceMidnight() < other.nanosSinceMidnight()
 }
 
 // After reports whether t is after other.
 func (t Time) After(other Time) bool {
-	return t.toNano() > other.toNano()
+	return t.nanosSinceMidnight() > other.nanosSinceMidnight()
 }
 
 // String returns the canonical clock time as "HH:MM:SS[.fraction]".
@@ -151,4 +150,6 @@ func validateTimeComponents(hour, minute, second, nanosecond int) string {
 }
 
 // Compare returns -1 if t is before other, 0 if equal, and 1 if after.
-func (t Time) Compare(other Time) int { return cmp.Compare(t.toNano(), other.toNano()) }
+func (t Time) Compare(other Time) int {
+	return cmp.Compare(t.nanosSinceMidnight(), other.nanosSinceMidnight())
+}
