@@ -44,5 +44,3 @@ translation. For SQLite, explicitly encode the text or use a checked
 integer representation. Use fixed-width nanosecond UTC text with bytewise
 ordering when an index must order all stored instants. Canonical wire
 strings trim fractional zeros and are unsuitable for that bytewise index.
-Verify product storage and comparison behavior with round-trip and
-boundary tests using the actual driver and schema.

@@ -1,5 +1,7 @@
 # Time semantics
 
+A local date and clock reading can identify zero, one or multiple instants in a named zone. Keep the civil value until the caller supplies zone rules and a gap or fold policy. Use a duration for elapsed time and a period for calendar movement across an offset change.
+
 Applications receive time values that can carry an offset, depend on a local
 clock, or represent elapsed or calendar time. go-time lets a caller parse a
 value, inspect ambiguity, preserve the intended precision, and perform the
@@ -8,17 +10,17 @@ semantics. The caller owns interaction, display, storage, and scheduling.
 
 ## Spec coverage
 
-| Coverage | Authority | Observable evidence |
-| --- | --- | --- |
-| Consumer flow, public entry points, concurrency | [API surface](70-api-surface.md) | Executable examples and typed parser tests |
-| Identity, zero values, wire formats | [Domain model](10-domain-model.md) | Constructors and concrete JSON tests |
-| Accepted input, ambiguity, diagnostics | [Parsing](20-parsing.md) | Formal, natural, typed, and interval parser tests |
-| Timeline and calendar arithmetic | [Computation](40-computation.md) | Leap date, DST, and overflow tests |
-| Explicit and bundled zone data | [Time zones](50-timezone.md) | Resolution, snapshot, and generator tests |
-| Failure identities and caller-owned detail | [Errors](60-errors.md) | Sentinel and typed cause assertions |
-| Output projection | [Formatting](30-formatting.md) | Stdlib bridge examples |
-| Product boundaries and precision | [Integration](80-integration.md) | Consumer precision rules and wire round-trip tests |
-| Architecture, dependencies, coding, verification | This document and [Agents.md](../Agents.md) | Native module graph and `task verify` |
+| Coverage | Authority |
+| --- | --- |
+| Consumer flow, public entry points, concurrency | [API surface](70-api-surface.md) |
+| Identity, zero values, wire formats | [Domain model](10-domain-model.md) |
+| Accepted input, ambiguity, diagnostics | [Parsing](20-parsing.md) |
+| Timeline and calendar arithmetic | [Computation](40-computation.md) |
+| Explicit and bundled zone data | [Time zones](50-timezone.md) |
+| Failure identities and caller-owned detail | [Errors](60-errors.md) |
+| Output projection | [Formatting](30-formatting.md) |
+| Product boundaries and precision | [Integration](80-integration.md) |
+| Package ownership and dependency direction | [Architecture](#architecture) |
 
 ## Architecture
 
@@ -39,15 +41,9 @@ Exact Duration and calendar Period remain distinct so a call makes its unit
 of arithmetic explicit. A zone can affect a calendar operation. It cannot
 change an Instant's timeline identity.
 
-## Dependencies and verification
+## Dependencies
 
-Use the standard library for clocks, arithmetic bridges, and Go 1.27.4's
+Use the standard library for clocks, arithmetic bridges, and Go’s
 native `encoding/json/v2` and `encoding/json/jsontext` for wire boundaries.
-Use `golang.org/x/text/language` for BCP-47 input tags and
-`github.com/google/go-cmp/cmp` for test comparisons. The runtime loads no
+Use `golang.org/x/text/language` for BCP-47 input tags. The runtime loads no
 display locale data or remote time zone rules.
-
-From the repository root, run `task verify` for module tidiness, format,
-vet, lint, YAML, race, and vulnerabilities. Run `go test -race -count=1 ./...`
-to verify the value, parsing, conversion, JSON, and generated-data suites
-with executable examples.

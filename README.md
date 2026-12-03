@@ -5,7 +5,7 @@ named timezone rules, and apply exact or calendar arithmetic.
 
 ## Install
 
-Use Go 1.27.4 and an account with access to the Agentable repository.
+Use the Go toolchain declared in go.mod and an account with access to the Agentable repository.
 
 ```sh
 go get github.com/agentable/go-time
@@ -133,6 +133,9 @@ strings. A named `DateTime` encodes both its UTC instant and zone ID.
 An interval encodes start and end; durations and periods encode their
 respective textual forms. Persist the source rules separately when using
 custom TZif, or explicitly project a `DateTime` to UTC before marshaling.
+
+
+Keep a local appointment as a civil value until its zone is known. When scheduling across a daylight-saving transition, handle the gap or fold before converting it to an instant.
 
 ## Development
 

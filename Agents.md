@@ -17,6 +17,8 @@ Run these from the repository root with Go 1.27.4.
 
 ## Working in this repository
 
+Trace elapsed arithmetic in instants and calendar arithmetic in civil values. Preserve the original precision, the supplied zone rules and any unresolved alternatives at the API boundary.
+
 1. Read the owning specification and inspect the public entry point, callers,
    tests, and generators before editing. Reproduce bugs at the nearest public
    entry point and start with a small end-to-end change.

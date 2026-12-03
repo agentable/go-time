@@ -52,9 +52,3 @@ selection helpers with these comparators.
 
 Interval owns no iteration cadence. The [formatting contract](30-formatting.md)
 owns output projection.
-
-## Verification
-
-The date and calendar tests cover month-end and leap transitions.
-DateTime, Instant, and Interval tests exercise DST behavior and exact
-overflow. Interval tests cover empty, adjacent, and disjoint ranges.

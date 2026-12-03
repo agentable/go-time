@@ -287,17 +287,13 @@ caller can identify the rejected value as one operation. Malformed endpoint
 syntax remains `ErrInvalidFormat`, and a recognized but incompatible endpoint
 kind remains `ErrIncompatibleTypes`.
 
-## Dispatch and verification
+## Dispatch
 
 Preserve the complete original input in the result, errors, and candidates.
 Trim only the working text. Empty input matches `ErrEmptyInput`. The
 shared parser tries datetime, then interval or amount, then date, then
 clock time. Natural grammar runs only with an input locale. Interval
 endpoints use the formal boundary grammar directly.
-
-The typed and diagnostic parser suites exercise candidate order, missing
-context, precision and overflow, and matching DST behavior across formal
-and natural inputs. The JSON suite rejects contradictory parse results.
 
 ## Controlled Natural Grammar
 

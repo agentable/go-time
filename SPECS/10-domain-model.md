@@ -60,6 +60,3 @@ Gregorian year query, including year zero. Invalid full-date queries use
   leaves the destination intact. Re-encoding a package-generated payload
   after decode preserves its bytes. The owning type determines the precise
   failure category described in [errors](60-errors.md).
-
-`wire_json_test.go` and the concrete JSON suites cover type and field
-validation, precision rejection, UTC normalization, and stable round trips.
