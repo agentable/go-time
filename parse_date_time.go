@@ -13,7 +13,7 @@ func tryParseDate(input string, cfg *config) (ParseResult, bool) {
 			return invalidResult(input, ErrInvalidDate, msg,
 				"Provide a valid calendar date, e.g. 2026-03-27"), true
 		}
-		return resolvedDateResult(input, dateFromComponents(year, time.Month(mon), day), cfg), true
+		return dateResult(input, dateFromComponents(year, time.Month(mon), day), cfg), true
 	}
 	if m := reCompactDate.FindStringSubmatch(input); m != nil {
 		year, mon, day := atoi(m[1]), atoi(m[2]), atoi(m[3])
@@ -21,7 +21,7 @@ func tryParseDate(input string, cfg *config) (ParseResult, bool) {
 			return invalidResult(input, ErrInvalidDate, msg,
 				"Provide a valid calendar date, e.g. 20260327"), true
 		}
-		return resolvedDateResult(input, dateFromComponents(year, time.Month(mon), day), cfg), true
+		return dateResult(input, dateFromComponents(year, time.Month(mon), day), cfg), true
 	}
 	if reYearMonth.MatchString(input) {
 		return invalidResult(input, ErrInvalidDate, "year and month do not specify a calendar day",
@@ -46,7 +46,7 @@ func tryParseDate(input string, cfg *config) (ParseResult, bool) {
 				fmt.Sprintf("ordinal date falls outside the supported civil domain: %q", input),
 				"Use a date whose year is between 0000 and 9999"), true
 		}
-		return resolvedDateResult(input, d, cfg), true
+		return dateResult(input, d, cfg), true
 	}
 	if m := reWeekDate.FindStringSubmatch(input); m != nil {
 		year, week := atoi(m[1]), atoi(m[2])
@@ -54,18 +54,18 @@ func tryParseDate(input string, cfg *config) (ParseResult, bool) {
 			return invalidResult(input, ErrInvalidDate, "ISO week does not specify a weekday",
 				"Provide an ISO week date with weekday, e.g. 2026-W13-5"), true
 		}
-		dayOfWeek := atoi(m[3])
+		weekday := atoi(m[3])
 		if week < 1 || week > 53 {
 			return invalidResult(input, ErrInvalidDate,
 				fmt.Sprintf("invalid ISO week %d", week),
 				"ISO week must be between 1 and 53"), true
 		}
-		if dayOfWeek < 1 || dayOfWeek > 7 {
+		if weekday < 1 || weekday > 7 {
 			return invalidResult(input, ErrInvalidDate,
-				fmt.Sprintf("invalid day of week %d", dayOfWeek),
+				fmt.Sprintf("invalid day of week %d", weekday),
 				"Day of week must be between 1 (Monday) and 7 (Sunday)"), true
 		}
-		t := isoWeekDate(year, week, dayOfWeek)
+		t := isoWeekDate(year, week, weekday)
 		isoYear, isoWeek := t.ISOWeek()
 		if isoYear != year || isoWeek != week {
 			return invalidResult(input, ErrInvalidDate,
@@ -78,12 +78,12 @@ func tryParseDate(input string, cfg *config) (ParseResult, bool) {
 				fmt.Sprintf("ISO week date falls outside the supported civil domain: %q", input),
 				"Use a date whose year is between 0000 and 9999"), true
 		}
-		return resolvedDateResult(input, d, cfg), true
+		return dateResult(input, d, cfg), true
 	}
 	return ParseResult{}, false
 }
 
-func resolvedDateResult(input string, d Date, cfg *config) ParseResult {
+func dateResult(input string, d Date, cfg *config) ParseResult {
 	r := resolvedResult(input, KindDate, cfg)
 	r.date = d
 	return r

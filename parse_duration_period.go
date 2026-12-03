@@ -49,7 +49,7 @@ func parseDuration(input string, cfg *config) ParseResult {
 	if hasDateComp {
 		return parsePeriodMatch(input, m, cfg)
 	}
-	return parseISODurationMatch(input, m, cfg)
+	return parseClockDuration(input, m, cfg)
 }
 
 func parsePeriodMatch(input string, m []string, cfg *config) ParseResult {
@@ -95,7 +95,7 @@ func parsePeriodMatch(input string, m []string, cfg *config) ParseResult {
 	return r
 }
 
-func parseISODurationMatch(input string, m []string, cfg *config) ParseResult {
+func parseClockDuration(input string, m []string, cfg *config) ParseResult {
 	neg := m[1] == "-"
 	limit := durationMagnitudeLimit(neg)
 	var totalNs uint64
@@ -198,11 +198,11 @@ func durationMagnitudeLimit(negative bool) uint64 {
 	return 1<<63 - 1
 }
 
-func durationFromMagnitude(magnitude uint64, negative bool) Duration {
-	if negative && magnitude == 1<<63 {
+func durationFromMagnitude(ns uint64, negative bool) Duration {
+	if negative && ns == 1<<63 {
 		return Duration(minInt64)
 	}
-	d := Duration(magnitude) //nolint:gosec // Callers enforce the sign-specific limit; the sole value above MaxInt64 is handled above.
+	d := Duration(ns) //nolint:gosec // Callers enforce the sign-specific limit; the sole value above MaxInt64 is handled above.
 	if negative {
 		return -d
 	}
