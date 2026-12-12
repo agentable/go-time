@@ -5,7 +5,7 @@ Use the README for caller examples and the specifications for public contracts.
 
 ## Commands
 
-Run these from the repository root with Go 1.27.4.
+Run these from the repository root with Go 1.27.5.
 
 | Command | Purpose |
 | --- | --- |

@@ -30,7 +30,7 @@ func TestNewDate_Invalid(t *testing.T) {
 
 func TestDateFromTime(t *testing.T) {
 	loc := time.FixedZone("JST", 9*3600)
-	ts := time.Date(2026, 3, 27, 13, 0, 0, 0, loc)
+	ts := time.Date(2026, 3, 26, 23, 0, 0, 0, time.UTC).In(loc)
 	d, err := DateFromTime(ts)
 	if err != nil {
 		t.Fatalf("DateFromTime() error = %v", err)
@@ -43,9 +43,9 @@ func TestDateFromTime(t *testing.T) {
 func TestDateFromTime_RejectsYearOutsideCivilDomain(t *testing.T) {
 	for _, year := range []int{-1, 10_000} {
 		t.Run(time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC).Format("2006"), func(t *testing.T) {
-			_, err := DateFromTime(time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC))
-			if !errors.Is(err, ErrOverflow) {
-				t.Fatalf("DateFromTime(year %d) error = %v, want ErrOverflow", year, err)
+			d, err := DateFromTime(time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC))
+			if !d.IsZero() || !errors.Is(err, ErrOverflow) {
+				t.Fatalf("DateFromTime(year %d) = %v, %v, want zero date and ErrOverflow", year, d, err)
 			}
 			var te *TimeError
 			if !errors.As(err, &te) || te.Hint == "" {

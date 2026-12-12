@@ -35,19 +35,20 @@ func dateFromComponents(year int, month time.Month, day int) Date {
 // DateFromTime extracts the date from a time.Time using its location.
 // It returns ErrOverflow when the projected year is outside 0000..9999.
 func DateFromTime(t time.Time) (Date, error) {
-	if year := t.Year(); year < 0 || year > 9999 {
+	d := dateFromTimeTrusted(t)
+	if d.year < 0 || d.year > 9999 {
 		return Date{}, newTimeError(
 			ErrOverflow,
 			"date year is outside the supported civil domain",
-			fmt.Sprintf("year=%d", year),
+			fmt.Sprintf("year=%d", d.year),
 			"use a time whose projected year is between 0000 and 9999",
 		)
 	}
-	return dateFromTimeTrusted(t), nil
+	return d, nil
 }
 
 func dateFromTimeTrusted(t time.Time) Date {
-	return dateFromComponents(t.Year(), t.Month(), t.Day())
+	return dateFromComponents(t.Date())
 }
 
 // Year returns the year component.
