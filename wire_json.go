@@ -75,7 +75,7 @@ func parseJSONInstant(value string) (Instant, error) {
 			"use YYYY-MM-DDTHH:MM:SS with optional decimal-point seconds and Z or a signed HH:MM offset")
 	}
 	if match[1] != "Z" {
-		if _, err := parseOffsetLocation(match[1]); err != nil {
+		if _, err := parseOffsetSeconds(match[1]); err != nil {
 			return Instant{}, newTimeErrorWithCause(ErrInvalidFormat, err,
 				"instant offset is outside the JSON wire range", value,
 				"use offset hours 00-23 and minutes 00-59")

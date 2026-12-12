@@ -47,9 +47,17 @@ func normalizeOffset(offset string) string {
 
 func parseOffsetLocation(offset string) (*time.Location, error) {
 	norm := normalizeOffset(offset)
+	seconds, err := parseOffsetSeconds(norm)
+	if err != nil {
+		return nil, err
+	}
+	return time.FixedZone(norm, seconds), nil
+}
+
+func parseOffsetSeconds(norm string) (int, error) {
 	// Parse +/-HH:MM
 	if len(norm) < 6 {
-		return nil, errInvalidOffset
+		return 0, errInvalidOffset
 	}
 	sign := 1
 	switch norm[0] {
@@ -57,15 +65,14 @@ func parseOffsetLocation(offset string) (*time.Location, error) {
 		sign = -1
 	case '+':
 	default:
-		return nil, errInvalidOffset
+		return 0, errInvalidOffset
 	}
 	h, err1 := strconv.Atoi(norm[1:3])
 	m, err2 := strconv.Atoi(norm[4:6])
 	if err1 != nil || err2 != nil || h > 23 || m > 59 {
-		return nil, errInvalidOffset
+		return 0, errInvalidOffset
 	}
-	sec := sign * (h*3600 + m*60)
-	return time.FixedZone(norm, sec), nil
+	return sign * (h*3600 + m*60), nil
 }
 
 func parseDateComponents(dateStr string) (year, mon, day int) {

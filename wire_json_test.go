@@ -647,3 +647,18 @@ func TestConcreteValuesUseDirectJSON(t *testing.T) {
 		t.Fatalf("record = %s, %v", data, err)
 	}
 }
+
+func BenchmarkJSONInstant(b *testing.B) {
+	for _, offset := range []string{"Z", "+08:00"} {
+		b.Run(offset, func(b *testing.B) {
+			input := []byte(`"2026-10-21T09:30:01.123456789` + offset + `"`)
+			var instant Instant
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := instant.UnmarshalJSON(input); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
