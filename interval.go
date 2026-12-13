@@ -236,10 +236,10 @@ func (iv *Interval) UnmarshalJSON(b []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := start.validateWireDomain(); err != nil {
+	if err := start.ValidateWire(); err != nil {
 		return err
 	}
-	if err := end.validateWireDomain(); err != nil {
+	if err := end.ValidateWire(); err != nil {
 		return err
 	}
 	result, err := NewInterval(start, end)

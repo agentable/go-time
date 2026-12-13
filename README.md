@@ -134,6 +134,15 @@ An interval encodes start and end; durations and periods encode their
 respective textual forms. Persist the source rules separately when using
 custom TZif, or explicitly project a `DateTime` to UTC before marshaling.
 
+Use `ValidateWire` when you need to check a native timestamp and keep its
+`time.Time` value. The check uses the UTC instant. If you need JSON bytes,
+marshal directly to run the same checks once.
+
+```go
+if err := gotime.InstantFromTime(timestamp).ValidateWire(); err != nil {
+	return err
+}
+```
 
 Keep a local appointment as a civil value until its zone is known. When scheduling across a daylight-saving transition, handle the gap or fold before converting it to an instant.
 

@@ -58,7 +58,7 @@ func requireJSONPrecision(value string) error {
 }
 
 // jsonInstantPattern owns the wire shape; calendar validity stays with time.Parse.
-var jsonInstantPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$`)
+var jsonInstantPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$`)
 
 func parseJSONInstant(value string) (Instant, error) {
 	// Preserve stdlib parse causes before checking the narrower wire profile.
@@ -68,14 +68,14 @@ func parseJSONInstant(value string) (Instant, error) {
 			"instant is not valid RFC3339", value,
 			"use an RFC3339 instant such as 2026-03-27T04:00:00Z")
 	}
-	match := jsonInstantPattern.FindStringSubmatch(value)
-	if match == nil {
+	if !jsonInstantPattern.MatchString(value) {
 		return Instant{}, newTimeError(ErrInvalidFormat,
 			"instant does not match the JSON wire grammar", value,
 			"use YYYY-MM-DDTHH:MM:SS with optional decimal-point seconds and Z or a signed HH:MM offset")
 	}
-	if match[1] != "Z" {
-		if _, err := parseOffsetSeconds(match[1]); err != nil {
+	if !strings.HasSuffix(value, "Z") {
+		offset := value[len(value)-len("-07:00"):]
+		if _, err := parseOffsetSeconds(offset); err != nil {
 			return Instant{}, newTimeErrorWithCause(ErrInvalidFormat, err,
 				"instant offset is outside the JSON wire range", value,
 				"use offset hours 00-23 and minutes 00-59")

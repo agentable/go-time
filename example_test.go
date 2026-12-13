@@ -133,6 +133,17 @@ func ExampleDuration_Decompose() {
 	// Hours=1 Minutes=30 Milliseconds=250
 }
 
+func ExampleInstant_ValidateWire() {
+	// The local year is 10000, but the UTC instant still fits on the wire.
+	local := time.Date(10000, 1, 1, 0, 30, 0, 0, time.FixedZone("east", 3600))
+	instant := gotime.InstantFromTime(local)
+	if err := instant.ValidateWire(); err != nil {
+		panic(err)
+	}
+	fmt.Println(instant)
+	// Output: 9999-12-31T23:30:00Z
+}
+
 // DateTime values serialize to a stable JSON representation.
 func Example_jsonMarshal() {
 	zone := gotime.MustLoadZone("Asia/Tokyo")

@@ -156,7 +156,10 @@ func (i Instant) MarshalJSON() ([]byte, error) {
 	return json.Marshal(iso)
 }
 
-func (i Instant) validateWireDomain() error {
+// ValidateWire checks whether i can be encoded by [Instant.MarshalJSON] without
+// formatting it. It returns [ErrOverflow] for a UTC year outside 0000..9999
+// or [ErrInvalidFormat] for a nanosecond field outside 0..999999999.
+func (i Instant) ValidateWire() error {
 	t := i.t.UTC()
 	if year := t.Year(); year < 0 || year > 9999 {
 		return newTimeError(
@@ -166,20 +169,20 @@ func (i Instant) validateWireDomain() error {
 			"marshal an instant whose UTC year is between 0000 and 9999",
 		)
 	}
-	return nil
-}
-
-func (i Instant) wireISO() (string, error) {
-	if err := i.validateWireDomain(); err != nil {
-		return "", err
-	}
-	if nanos := i.t.Nanosecond(); nanos < 0 || nanos >= int(time.Second) {
-		return "", newTimeError(
+	if nanos := t.Nanosecond(); nanos < 0 || nanos >= int(time.Second) {
+		return newTimeError(
 			ErrInvalidFormat,
 			"instant nanosecond is outside the supported wire domain",
 			fmt.Sprintf("nanosecond=%d", nanos),
 			"marshal an instant whose nanosecond field is between 0 and 999999999",
 		)
+	}
+	return nil
+}
+
+func (i Instant) wireISO() (string, error) {
+	if err := i.ValidateWire(); err != nil {
+		return "", err
 	}
 	return i.t.UTC().Format(time.RFC3339Nano), nil
 }
@@ -198,7 +201,7 @@ func (i *Instant) UnmarshalJSON(b []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := parsed.validateWireDomain(); err != nil {
+	if err := parsed.ValidateWire(); err != nil {
 		return err
 	}
 	*i = parsed
