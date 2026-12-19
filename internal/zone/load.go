@@ -21,19 +21,12 @@ func Load(name string) (*Rules, error) {
 	if name == "UTC" {
 		return nil, nil
 	}
-	if name == "" || name == "Local" || !fs.ValidPath(name) || strings.ContainsAny(name, "\\:") || strings.Contains(name, "..") {
-		return nil, fmt.Errorf("invalid IANA zone name %q", name)
-	}
-	archive, err := bundledArchive()
+	idx, err := bundledIndex()
 	if err != nil {
 		return nil, err
 	}
-	info, err := fs.Stat(archive, name)
-	if err != nil {
-		return nil, fmt.Errorf("unknown IANA zone name %q: %w", name, err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("invalid IANA zone name %q", name)
+	if _, ok := idx.files[name]; !ok {
+		return nil, fmt.Errorf("unknown IANA zone name %q", name)
 	}
 	return loadSources(name, []string{
 		zoneinfo(),
@@ -59,9 +52,9 @@ func loadSources(name string, sources []string) (*Rules, error) {
 			firstErr = err
 		}
 	}
-	data, err := readBundledZone(name)
+	rules, err := loadBundledRules(name)
 	if err == nil {
-		return loadRules(name, data)
+		return rules, nil
 	}
 	if firstErr != nil {
 		return nil, firstErr

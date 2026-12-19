@@ -82,6 +82,15 @@ func (iv Interval) StdRange() (start, end time.Time) {
 // IsZero reports whether iv is the zero value.
 func (iv Interval) IsZero() bool { return iv.start.IsZero() && iv.end.IsZero() }
 
+// IsEmpty reports whether iv is a zero-length interval [t, t).
+// Unlike checking Length() == 0, IsEmpty is total and never overflows on long intervals.
+func (iv Interval) IsEmpty() bool { return iv.start.Equal(iv.end) }
+
+// Equal reports whether iv and other have equal start and end instants.
+func (iv Interval) Equal(other Interval) bool {
+	return iv.start.Equal(other.start) && iv.end.Equal(other.end)
+}
+
 // Contains reports whether i is within the half-open interval [start, end).
 func (iv Interval) Contains(i Instant) bool {
 	return !i.Before(iv.start) && i.Before(iv.end)
@@ -94,8 +103,9 @@ func (iv Interval) Overlaps(other Interval) bool {
 	return ok
 }
 
-// Adjacent reports whether iv and other share exactly one boundary with no overlap and no gap.
-// For half-open intervals, [a, b) and [b, c) are adjacent.
+// Adjacent reports whether iv's end equals other's start or vice versa.
+// For non-empty half-open intervals, [a, b) and [b, c) are adjacent with no overlap and no gap.
+// An empty interval [t, t) is adjacent to itself and to any interval starting or ending at t.
 func (iv Interval) Adjacent(other Interval) bool {
 	return iv.end.Equal(other.start) || other.end.Equal(iv.start)
 }
@@ -120,7 +130,7 @@ func (iv Interval) Union(other Interval) (Interval, error) {
 			ErrIntervalsDisjoint,
 			"intervals are disjoint",
 			fmt.Sprintf("%s and %s", iv, other),
-			"only overlapping or adjacent intervals can be unioned",
+			"only overlapping, adjacent, or contained empty intervals can be unioned",
 		)
 	}
 	return Interval{
@@ -236,15 +246,9 @@ func (iv *Interval) UnmarshalJSON(b []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := start.ValidateWire(); err != nil {
-		return err
-	}
-	if err := end.ValidateWire(); err != nil {
-		return err
-	}
 	result, err := NewInterval(start, end)
 	if err != nil {
-		return fmt.Errorf("gotime: %w", err)
+		return err
 	}
 	*iv = result
 	return nil

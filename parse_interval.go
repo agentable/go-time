@@ -7,52 +7,53 @@ import (
 	"strings"
 )
 
-func parseInterval(input string, cfg *config) ParseResult {
+func parseInterval(input string, cfg *config) (ParseResult, bool) {
 	left, right, ok := strings.Cut(input, "/")
 	if !ok {
-		return invalidResult(input, ErrInvalidFormat,
-			"interval requires start/end separated by /",
-			"Use ISO 8601 interval format: start/end, start/duration, or duration/end")
+		return ParseResult{}, false
 	}
 
-	startIsDur := strings.HasPrefix(left, "P") || strings.HasPrefix(left, "-P")
-	endIsDur := strings.HasPrefix(right, "P") || strings.HasPrefix(right, "-P")
+	startIsDur := looksLikeDurationOrPeriod(left)
+	endIsDur := looksLikeDurationOrPeriod(right)
 
 	if startIsDur && endIsDur {
 		return invalidResult(input, ErrInvalidFormat, "interval cannot have two duration components",
-			"Use ISO 8601 interval format: start/end, start/duration, or duration/end")
+			"Use ISO 8601 interval format: start/end, start/duration, or duration/end"), true
 	}
 	var start, end ParseResult
+	var startMatched, endMatched bool
 	if startIsDur {
-		start = parseIntervalDuration(input, left)
+		start, startMatched = parseIntervalDuration(input, left), true
 	} else {
-		start = parseIntervalBoundary(input, left, "start", cfg)
+		start, startMatched = parseIntervalBoundary(input, left, "start", cfg)
 	}
 	if endIsDur {
-		end = parseIntervalDuration(input, right)
+		end, endMatched = parseIntervalDuration(input, right), true
 	} else {
-		end = parseIntervalBoundary(input, right, "end", cfg)
+		end, endMatched = parseIntervalBoundary(input, right, "end", cfg)
+	}
+	if !startMatched && !endMatched {
+		return ParseResult{}, false
 	}
 	if start.status == StatusInvalid {
-		return start
+		return start, true
 	}
 	if end.status == StatusInvalid {
-		return end
+		return end, true
 	}
 
 	var candidates []ParseResult
 	starts, ends := intervalPartCandidates(start), intervalPartCandidates(end)
 	for si := range starts {
 		for ei := range ends {
-			iv, err := intervalFromParts(starts[si], ends[ei])
+			iv, err := intervalFromParts(&starts[si], &ends[ei])
 			if errors.Is(err, ErrIntervalReversed) {
 				continue
 			}
 			if err != nil {
-				return ParseResult{status: StatusInvalid, Input: input, Error: newTimeErrorWithCause(
-					err, nil, "cannot construct interval", input, "use absolute endpoints and a non-negative duration whose result can be represented")}
+				return intervalBuildError(input, err), true
 			}
-			candidate := intervalResult(input, cfg, starts[si], ends[ei])
+			candidate := intervalResult(input, cfg, &starts[si], &ends[ei])
 			candidate.interval = iv
 			candidates = append(candidates, candidate)
 		}
@@ -64,20 +65,30 @@ func parseInterval(input string, cfg *config) ParseResult {
 		return a.interval.end.Compare(b.interval.end)
 	})
 	candidates = slices.CompactFunc(candidates, func(a, b ParseResult) bool {
-		return a.interval.start.Equal(b.interval.start) && a.interval.end.Equal(b.interval.end)
+		return a.interval.Equal(b.interval)
 	})
 	switch len(candidates) {
 	case 0:
-		return invalidResult(input, ErrIntervalReversed, "interval end is before start", "Ensure the interval end is at or after the start")
+		return invalidResult(input, ErrIntervalReversed, "interval end is before start", "Ensure the interval end is at or after the start"), true
 	case 1:
-		return candidates[0]
+		return candidates[0], true
 	default:
-		r := intervalResult(input, cfg, start, end)
+		r := intervalResult(input, cfg, &start, &end)
 		r.status = StatusAmbiguous
 		r.Candidates = candidates
 		r.ambiguity = ambiguityDuplicateTime
-		return r
+		return r, true
 	}
+}
+
+func intervalBuildError(input string, err error) ParseResult {
+	if te, ok := errors.AsType[*TimeError](err); ok {
+		copied := *te
+		copied.Input = input
+		return ParseResult{status: StatusInvalid, Input: input, Error: &copied}
+	}
+	return invalidResult(input, ErrInvalidFormat, "cannot construct interval",
+		"use absolute endpoints and a non-negative duration whose result can be represented")
 }
 
 func intervalPartCandidates(r ParseResult) []ParseResult {
@@ -87,9 +98,9 @@ func intervalPartCandidates(r ParseResult) []ParseResult {
 	return []ParseResult{r}
 }
 
-func intervalFromParts(start, end ParseResult) (Interval, error) {
-	startInstant, startOK := toInstant(&start)
-	endInstant, endOK := toInstant(&end)
+func intervalFromParts(start, end *ParseResult) (Interval, error) {
+	startInstant, startOK := toInstant(start)
+	endInstant, endOK := toInstant(end)
 	if !startOK && start.kind != KindDuration {
 		return Interval{}, invalidIntervalType(start.Input, "start", start.kind).Error
 	}
@@ -105,27 +116,28 @@ func intervalFromParts(start, end ParseResult) (Interval, error) {
 	return NewInterval(startInstant, endInstant)
 }
 
-func parseIntervalBoundary(input, part, label string, cfg *config) ParseResult {
+func parseIntervalBoundary(input, part, label string, cfg *config) (ParseResult, bool) {
 	if r, ok := parseDateTimeStage(part, cfg); ok {
-		return validateIntervalPart(input, label, r)
+		return validateIntervalPart(input, label, &r), true
 	}
 	if r, ok := parseDateStage(part, cfg); ok {
-		return validateIntervalPart(input, label, r)
+		return validateIntervalPart(input, label, &r), true
 	}
 	if r, ok := parseTimeStage(part, cfg); ok {
-		return validateIntervalPart(input, label, r)
+		return validateIntervalPart(input, label, &r), true
 	}
 	return invalidResult(input, ErrInvalidFormat,
 		fmt.Sprintf("invalid interval %s: parse failed", label),
-		"Use ISO 8601 interval format")
+		"Use ISO 8601 interval format"), false
 }
 
 func parseIntervalDuration(input, part string) ParseResult {
 	var cfg config
-	return validateIntervalPart(input, "duration", parseDuration(part, &cfg))
+	r := parseDuration(part, &cfg)
+	return validateIntervalPart(input, "duration", &r)
 }
 
-func validateIntervalPart(input, label string, r ParseResult) ParseResult {
+func validateIntervalPart(input, label string, r *ParseResult) ParseResult {
 	switch r.status {
 	case StatusResolved:
 		if label == "duration" {
@@ -133,14 +145,14 @@ func validateIntervalPart(input, label string, r ParseResult) ParseResult {
 				if r.duration.IsNegative() {
 					return invalidResult(input, ErrInvalidDuration, "interval length must not be negative", "use a non-negative exact duration")
 				}
-				return r
+				return *r
 			}
 			return invalidResult(input, ErrIncompatibleTypes,
 				fmt.Sprintf("interval %s must be a duration, got %s", label, r.kind),
 				"Use a PT-prefixed exact duration such as PT1H30M")
 		}
 		if r.kind == KindInstant || r.kind == KindDateTime {
-			return r
+			return *r
 		}
 		return invalidIntervalType(input, label, r.kind)
 	case StatusAmbiguous:
@@ -149,20 +161,22 @@ func validateIntervalPart(input, label string, r ParseResult) ParseResult {
 			if candidate.status != StatusResolved {
 				return invalidIntervalType(input, label, candidate.kind)
 			}
-			if checked := validateIntervalPart(input, label, *candidate); checked.status != StatusResolved {
+			if checked := validateIntervalPart(input, label, candidate); checked.status != StatusResolved {
 				return checked
 			}
 		}
-		r.Input = input
-		return r
+		res := *r
+		res.Input = input
+		return res
 	case StatusInvalid:
 		if r.Error != nil {
 			err := *r.Error
 			err.Message = fmt.Sprintf("invalid interval %s: %s", label, r.Error.Message)
 			err.Input = input
-			r.Input = input
-			r.Error = &err
-			return r
+			res := *r
+			res.Input = input
+			res.Error = &err
+			return res
 		}
 		return invalidResult(input, ErrInvalidFormat,
 			fmt.Sprintf("invalid interval %s: parse failed", label),
@@ -191,10 +205,15 @@ func toInstant(r *ParseResult) (Instant, bool) {
 	}
 }
 
-func intervalResult(input string, cfg *config, start, end ParseResult) ParseResult {
+func intervalResult(input string, cfg *config, start, end *ParseResult) ParseResult {
 	r := resolvedResult(input, KindInterval, cfg)
+	if !start.Zone.IsZero() {
+		r.Zone = start.Zone
+	} else if !end.Zone.IsZero() {
+		r.Zone = end.Zone
+	}
 	r.HasZone = start.HasZone || end.HasZone
-	for _, part := range []*ParseResult{&start, &end} {
+	for _, part := range []*ParseResult{start, end} {
 		for _, warning := range part.Warnings {
 			if !slices.ContainsFunc(r.Warnings, func(existing Warning) bool {
 				return existing.Code == warning.Code && existing.Message == warning.Message

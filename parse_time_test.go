@@ -2,6 +2,7 @@ package gotime
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -69,6 +70,18 @@ func TestParse_Time_Invalid(t *testing.T) {
 	}
 	if r.Error.Code != CodeInvalidTime {
 		t.Errorf("error code = %q, want %q", r.Error.Code, CodeInvalidTime)
+	}
+
+	_, err := ParseTime("3:60pm")
+	if !errors.Is(err, ErrInvalidTime) {
+		t.Fatalf("ParseTime(3:60pm) error = %v, want ErrInvalidTime", err)
+	}
+	te, ok := errors.AsType[*TimeError](err)
+	if !ok || !strings.Contains(te.Hint, "minutes") {
+		t.Errorf("ParseTime(3:60pm) hint = %q, want hint mentioning minutes/seconds", te.Hint)
+	}
+	if _, err := ParseTime("3:30\npm"); !errors.Is(err, ErrUnparseable) {
+		t.Errorf("ParseTime(3:30\\npm) error = %v, want ErrUnparseable", err)
 	}
 }
 

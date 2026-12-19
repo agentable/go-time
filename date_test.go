@@ -2,6 +2,7 @@ package gotime
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 )
@@ -162,6 +163,18 @@ func TestDate_AddRejectsInvalidOrOutOfDomainResult(t *testing.T) {
 			want: ErrOverflow,
 		},
 		{
+			name: "max int32 days overflow",
+			date: mustDate(2026, time.January, 15),
+			add:  Days(math.MaxInt32),
+			want: ErrOverflow,
+		},
+		{
+			name: "min int32 days overflow",
+			date: mustDate(2026, time.January, 15),
+			add:  Days(math.MinInt32),
+			want: ErrOverflow,
+		},
+		{
 			name: "invalid zero receiver",
 			date: Date{},
 			add:  Period{},
@@ -178,6 +191,45 @@ func TestDate_AddRejectsInvalidOrOutOfDomainResult(t *testing.T) {
 			var te *TimeError
 			if !errors.As(err, &te) || te.Hint == "" {
 				t.Fatalf("Date.Add(%v) error = %#v, want TimeError with hint", tc.add, err)
+			}
+		})
+	}
+}
+
+func TestDate_AddMixedSignBoundary(t *testing.T) {
+	tests := []struct {
+		name string
+		date Date
+		add  Period
+		want Date
+	}{
+		{
+			name: "9999-12-01 +1M -31D stays in domain",
+			date: mustDate(9999, time.December, 1),
+			add:  Period{Months: 1, Days: -31},
+			want: mustDate(9999, time.December, 1),
+		},
+		{
+			name: "0000-01-01 -1M +31D stays in domain",
+			date: mustDate(0, time.January, 1),
+			add:  Period{Months: -1, Days: 31},
+			want: mustDate(0, time.January, 1),
+		},
+		{
+			name: "9999-12-31 +1Y -366D stays in domain (year 10000 leap)",
+			date: mustDate(9999, time.December, 31),
+			add:  Period{Years: 1, Days: -366},
+			want: mustDate(9999, time.December, 31),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.date.Add(tc.add)
+			if err != nil {
+				t.Fatalf("Add(%v) error = %v, want %v", tc.add, err, tc.want)
+			}
+			if !got.Equal(tc.want) {
+				t.Errorf("Add(%v) = %v, want %v", tc.add, got, tc.want)
 			}
 		})
 	}

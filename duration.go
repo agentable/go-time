@@ -3,7 +3,6 @@ package gotime
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -43,8 +42,11 @@ func (d Duration) Std() time.Duration { return time.Duration(d) }
 // Nanoseconds returns d in nanoseconds.
 func (d Duration) Nanoseconds() int64 { return int64(d) }
 
+// Microseconds returns d in whole microseconds.
+func (d Duration) Microseconds() int64 { return d.Std().Microseconds() }
+
 // Milliseconds returns d in whole milliseconds.
-func (d Duration) Milliseconds() int64 { return int64(d) / int64(time.Millisecond) }
+func (d Duration) Milliseconds() int64 { return d.Std().Milliseconds() }
 
 // Seconds returns d in seconds as a float64.
 func (d Duration) Seconds() float64 { return d.Std().Seconds() }
@@ -73,27 +75,18 @@ func (d Duration) Abs() Duration {
 // callers can rely on a single well-known Stringer contract.
 func (d Duration) String() string { return time.Duration(d).String() }
 
-// decomposeDuration breaks nanoseconds into sign, hours, minutes, seconds, and sub-second ns.
-func decomposeDuration(ns int64) (neg bool, h, m, s, subsecNs int64) {
-	h = ns / int64(time.Hour)
-	ns %= int64(time.Hour)
-	m = ns / int64(time.Minute)
-	ns %= int64(time.Minute)
-	s = ns / int64(time.Second)
-	subsecNs = ns % int64(time.Second)
-	if h < 0 || m < 0 || s < 0 || subsecNs < 0 {
-		neg = true
-		h, m, s, subsecNs = -h, -m, -s, -subsecNs
-	}
-	return
-}
-
 // ISO8601 returns the ISO 8601 duration string, e.g. "PT1H30M", "-PT30M", "PT0S".
 // Sub-second precision uses fractional seconds.
 func (d Duration) ISO8601() string {
-	neg, h, m, s, ns := decomposeDuration(int64(d))
-	if h == 0 && m == 0 && s == 0 && ns == 0 {
+	if d == 0 {
 		return "PT0S"
+	}
+	c := d.Decompose()
+	h, m, s := c.Hours, c.Minutes, c.Seconds
+	ns := c.Milliseconds*1_000_000 + c.Microseconds*1_000 + c.Nanoseconds
+	neg := d < 0
+	if neg {
+		h, m, s, ns = -h, -m, -s, -ns
 	}
 	var b strings.Builder
 	if neg {
@@ -110,59 +103,93 @@ func (d Duration) ISO8601() string {
 		if ns == 0 {
 			fmt.Fprintf(&b, "%dS", s)
 		} else {
-			fmt.Fprintf(&b, "%d.%sS", s, trimmedNanoseconds(ns))
+			var fracBuf [9]byte
+			fmt.Fprintf(&b, "%d.%sS", s, appendTrimmedNanos(fracBuf[:0], int(ns)))
 		}
 	}
 	return b.String()
 }
 
-func trimmedNanoseconds(ns int64) string {
-	frac := fmt.Sprintf("%09d", ns)
-	return strings.TrimRight(frac, "0")
+// scanWireDuration scans (-?)PT(\d+H)?(\d+M)?(\d+(\.\d+)?S)? without regexes.
+func scanWireDuration(s string) (neg bool, h, m, sec string, ok bool) {
+	if rest, cut := strings.CutPrefix(s, "-"); cut {
+		neg = true
+		s = rest
+	}
+	s, ok = strings.CutPrefix(s, "PT")
+	if !ok || s == "" {
+		return false, "", "", "", false
+	}
+	i := 0
+	// Optional H
+	if dStart := i; i < len(s) && isASCIIDigit(s[i]) {
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+		if i < len(s) && s[i] == 'H' {
+			h = s[dStart:i]
+			i++
+		} else {
+			i = dStart
+		}
+	}
+	// Optional M
+	if dStart := i; i < len(s) && isASCIIDigit(s[i]) {
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+		if i < len(s) && s[i] == 'M' {
+			m = s[dStart:i]
+			i++
+		} else {
+			i = dStart
+		}
+	}
+	// Optional S (with optional decimal point)
+	if i < len(s) {
+		sStart := i
+		if !isASCIIDigit(s[i]) {
+			return false, "", "", "", false
+		}
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+		if i < len(s) && s[i] == '.' {
+			i++
+			fracStart := i
+			for i < len(s) && isASCIIDigit(s[i]) {
+				i++
+			}
+			if i == fracStart {
+				return false, "", "", "", false
+			}
+		}
+		if i != len(s)-1 || s[i] != 'S' {
+			return false, "", "", "", false
+		}
+		sec = s[sStart:i]
+		i++
+	}
+	if i != len(s) || (h == "" && m == "" && sec == "") {
+		return false, "", "", "", false
+	}
+	return neg, h, m, sec, true
 }
-
-// isoDurationRe matches subset of ISO 8601 duration strings produced by ISO8601().
-// Groups: (1)sign (2)hours (3)minutes (4)seconds.
-var isoDurationRe = regexp.MustCompile(
-	`^(-?)PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$`,
-)
 
 // parseISO8601Duration parses the subset of ISO 8601 duration strings produced by ISO8601().
 func parseISO8601Duration(s string) (Duration, error) {
-	m := isoDurationRe.FindStringSubmatch(s)
-	if m == nil {
+	neg, h, m, sec, ok := scanWireDuration(s)
+	if !ok {
 		return 0, fmt.Errorf("duration %q: %w", s, errInvalidISO8601Duration)
 	}
-	if m[2] == "" && m[3] == "" && m[4] == "" {
-		return 0, fmt.Errorf("duration %q: %w", s, errInvalidISO8601Duration)
+	d, name, err := accumulateClockDuration(neg, h, m, sec)
+	if err != nil {
+		if name != "" {
+			return 0, fmt.Errorf("duration %s component: %w: %w", name, errInvalidISO8601Duration, err)
+		}
+		return 0, fmt.Errorf("duration %q overflows nanoseconds: %w: %w", s, errInvalidISO8601Duration, err)
 	}
-
-	negative := m[1] == "-"
-	limit := durationMagnitudeLimit(negative)
-	var totalNs uint64
-	for _, component := range []struct {
-		raw  string
-		name string
-		unit time.Duration
-	}{
-		{m[2], "hour", time.Hour},
-		{m[3], "minute", time.Minute},
-		{m[4], "second", time.Second},
-	} {
-		if component.raw == "" {
-			continue
-		}
-		magnitude, err := parseDurationComponent(component.raw, component.unit, limit)
-		if err != nil {
-			return 0, fmt.Errorf("duration %s component %q: %w: %w", component.name, component.raw, errInvalidISO8601Duration, err)
-		}
-		if magnitude > limit-totalNs {
-			return 0, fmt.Errorf("duration %q overflows nanoseconds: %w: %w", s, errInvalidISO8601Duration, ErrOverflow)
-		}
-		totalNs += magnitude
-	}
-
-	return durationFromMagnitude(totalNs, negative), nil
+	return d, nil
 }
 
 // Decompose breaks d into renderable slots: Hours, Minutes, Seconds,
@@ -207,11 +234,8 @@ func (d Duration) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON decodes the duration from a JSON string
 // and replaces d. Callers must not read or write the same receiver concurrently.
 func (d *Duration) UnmarshalJSON(b []byte) error {
-	var value string
-	if err := unmarshalJSONWire(b, &value); err != nil {
-		return err
-	}
-	if err := requireJSONString("duration", "", value); err != nil {
+	value, err := unmarshalJSONString(b, "duration")
+	if err != nil {
 		return err
 	}
 	parsed, err := parseISO8601Duration(value)

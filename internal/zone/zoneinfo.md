@@ -12,10 +12,11 @@ locale data. It replaces the opaque `time/tzdata` fallback so the resolver and
 stdlib Location can consume the exact same bytes.
 
 For an intentional update, obtain the archive from a reviewed Go release,
-verify its checksum and update this provenance alongside the archive. Run
-`go test -race ./internal/zone .` and `task verify`; the bundled corpus test
-loads every entry and verifies forward/inverse projection. No build-time or
-runtime download occurs.
+verify its checksum, and update both `sources.json` (`zoneinfo`) and this
+provenance file alongside the archive. Run `go test -race ./internal/zone .`
+and `task verify`; the provenance and bundled corpus tests verify the checksum
+and load every entry for forward/inverse projection. No build-time or runtime
+download occurs.
 
 The archive also owns the accepted named identities, including IANA links.
 Host sources may override their rules but cannot introduce other names or
@@ -29,5 +30,6 @@ does not prevent IANA loading. Platform-specific packed stores (such as Android
 `ZONEINFO`. The environment variable is captured on first load. Each loaded
 Zone holds its snapshot; later loads can see replaced files.
 
-The generated identifier catalog has independent provenance in `sources.json`.
-Its version does not describe the rules selected for any particular Zone.
+The generated identifier catalog and this bundled archive share locked
+provenance in `sources.json`. `ZoneCatalogVersion()` reports the generated
+catalog version, not the rules selected for any particular `Zone`.

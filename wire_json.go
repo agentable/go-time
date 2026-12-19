@@ -2,7 +2,6 @@ package gotime
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -20,6 +19,17 @@ func unmarshalJSONWire(b []byte, out any) error {
 		)
 	}
 	return nil
+}
+
+func unmarshalJSONString(b []byte, typeName string) (string, error) {
+	var value string
+	if err := unmarshalJSONWire(b, &value); err != nil {
+		return "", err
+	}
+	if err := requireJSONString(typeName, "", value); err != nil {
+		return "", err
+	}
+	return value, nil
 }
 
 func requireJSONString(typeName, field, value string) error {
@@ -44,8 +54,8 @@ func requireJSONPrecision(value string) error {
 		return nil
 	}
 	digits := 0
-	for _, c := range value[index+1:] {
-		if c < '0' || c > '9' {
+	for i := index + 1; i < len(value); i++ {
+		if !isASCIIDigit(value[i]) {
 			break
 		}
 		digits++
@@ -57,8 +67,33 @@ func requireJSONPrecision(value string) error {
 		"use at most 9 fractional second digits; wire decoding never truncates precision")
 }
 
-// jsonInstantPattern owns the wire shape; calendar validity stays with time.Parse.
-var jsonInstantPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$`)
+// isJSONInstantShape checks YYYY-MM-DDTHH:MM:SS[.<digits>](Z|[+-]HH:MM) without regexes.
+func isJSONInstantShape(s string) bool {
+	if len(s) < 20 {
+		return false
+	}
+	if !allASCIIDigits(s[0:4]) || s[4] != '-' || !allASCIIDigits(s[5:7]) || s[7] != '-' || !allASCIIDigits(s[8:10]) ||
+		s[10] != 'T' || !allASCIIDigits(s[11:13]) || s[13] != ':' || !allASCIIDigits(s[14:16]) || s[16] != ':' || !allASCIIDigits(s[17:19]) {
+		return false
+	}
+	i := 19
+	if i < len(s) && s[i] == '.' {
+		i++
+		start := i
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+		if i == start {
+			return false
+		}
+	}
+	rest := s[i:]
+	if rest == "Z" {
+		return true
+	}
+	return len(rest) == 6 && (rest[0] == '+' || rest[0] == '-') &&
+		allASCIIDigits(rest[1:3]) && rest[3] == ':' && allASCIIDigits(rest[4:6])
+}
 
 func parseJSONInstant(value string) (Instant, error) {
 	// Preserve stdlib parse causes before checking the narrower wire profile.
@@ -68,7 +103,7 @@ func parseJSONInstant(value string) (Instant, error) {
 			"instant is not valid RFC3339", value,
 			"use an RFC3339 instant such as 2026-03-27T04:00:00Z")
 	}
-	if !jsonInstantPattern.MatchString(value) {
+	if !isJSONInstantShape(value) {
 		return Instant{}, newTimeError(ErrInvalidFormat,
 			"instant does not match the JSON wire grammar", value,
 			"use YYYY-MM-DDTHH:MM:SS with optional decimal-point seconds and Z or a signed HH:MM offset")
@@ -84,15 +119,51 @@ func parseJSONInstant(value string) (Instant, error) {
 	if err := requireJSONPrecision(value); err != nil {
 		return Instant{}, err
 	}
-	return InstantFromTime(t), nil
+	parsed := InstantFromTime(t)
+	if err := parsed.ValidateWire(); err != nil {
+		return Instant{}, err
+	}
+	return parsed, nil
 }
 
-var jsonClockPattern = regexp.MustCompile(`^[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?$`)
+// isJSONClockShape checks HH:MM:SS[.<1..9 digits>] without regexes.
+func isJSONClockShape(s string) bool {
+	if len(s) < 8 {
+		return false
+	}
+	if !allASCIIDigits(s[0:2]) || s[2] != ':' || !allASCIIDigits(s[3:5]) || s[5] != ':' || !allASCIIDigits(s[6:8]) {
+		return false
+	}
+	if len(s) == 8 {
+		return true
+	}
+	if s[8] != '.' {
+		return false
+	}
+	frac := s[9:]
+	return len(frac) >= 1 && len(frac) <= 9 && allASCIIDigits(frac)
+}
 
 func requireJSONClock(value string) error {
-	if jsonClockPattern.MatchString(value) {
+	if isJSONClockShape(value) {
 		return nil
 	}
 	return newTimeError(ErrInvalidFormat, "clock does not match the JSON wire grammar", value,
 		"use HH:MM:SS with at most nine decimal-point fraction digits and no offset")
+}
+
+func isASCIIDigit(b byte) bool {
+	return b >= '0' && b <= '9'
+}
+
+func allASCIIDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := range len(s) {
+		if !isASCIIDigit(s[i]) {
+			return false
+		}
+	}
+	return true
 }

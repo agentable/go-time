@@ -192,9 +192,17 @@ func TestIntervalUnmarshalJSON_RejectsInvalidFields(t *testing.T) {
 func TestIntervalUnmarshalJSON_WrapsEndBeforeStartSentinel(t *testing.T) {
 	t.Parallel()
 
+	raw := []byte(`{"start":"1970-01-01T01:00:00Z","end":"1970-01-01T00:00:00Z"}`)
 	var iv Interval
-	err := json.Unmarshal([]byte(`{"start":"1970-01-01T01:00:00Z","end":"1970-01-01T00:00:00Z"}`), &iv)
+	err := json.Unmarshal(raw, &iv)
 	if !errors.Is(err, ErrIntervalReversed) {
 		t.Fatalf("Unmarshal() error = %v, want ErrIntervalReversed", err)
+	}
+	if strings.Contains(err.Error(), "gotime: ") {
+		t.Errorf("Unmarshal() Error() = %q, must not include package prefix", err.Error())
+	}
+	directErr := iv.UnmarshalJSON(raw)
+	if directErr == nil || directErr.Error() != "INTERVAL_END_BEFORE_START: interval end before start" {
+		t.Errorf("UnmarshalJSON() Error() = %v, want unprefixed TimeError text", directErr)
 	}
 }

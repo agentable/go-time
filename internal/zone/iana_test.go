@@ -244,6 +244,76 @@ func TestProjectLocalTime_TransitionBoundsCorpus(t *testing.T) {
 	}
 }
 
+func TestProjectLocalTime_BundledPOSIXFooterAndEdgeCorpus(t *testing.T) {
+	t.Parallel()
+	// Exercises post-2037 POSIX footers, southern hemisphere, negative DST,
+	// extended transition hours (/-1, /24, /26, /50), and 2-hour shifts strictly
+	// against bundled TZif rules.
+	tests := []struct {
+		name string
+		zone string
+		seed time.Time
+	}{
+		{name: "New_York_2040_spring_gap", zone: "America/New_York", seed: time.Date(2040, time.March, 11, 6, 30, 0, 0, time.UTC)},
+		{name: "New_York_2040_fall_fold", zone: "America/New_York", seed: time.Date(2040, time.November, 4, 5, 30, 0, 0, time.UTC)},
+		{name: "Sydney_2040_southern_fold", zone: "Australia/Sydney", seed: time.Date(2040, time.April, 1, 15, 30, 0, 0, time.UTC)},
+		{name: "Sydney_2040_southern_gap", zone: "Australia/Sydney", seed: time.Date(2040, time.October, 6, 15, 30, 0, 0, time.UTC)},
+		{name: "Dublin_2040_negative_dst_gap", zone: "Europe/Dublin", seed: time.Date(2040, time.March, 25, 0, 30, 0, 0, time.UTC)},
+		{name: "Dublin_2040_negative_dst_fold", zone: "Europe/Dublin", seed: time.Date(2040, time.October, 28, 0, 30, 0, 0, time.UTC)},
+		{name: "Casablanca_2026_ramadan_negative_dst", zone: "Africa/Casablanca", seed: time.Date(2026, time.February, 15, 1, 30, 0, 0, time.UTC)},
+		{name: "Nuuk_2040_negative_hour_rule", zone: "America/Nuuk", seed: time.Date(2040, time.March, 25, 0, 30, 0, 0, time.UTC)},
+		{name: "Santiago_2040_hour24_rule", zone: "America/Santiago", seed: time.Date(2040, time.April, 8, 2, 30, 0, 0, time.UTC)},
+		{name: "Jerusalem_2040_hour26_rule", zone: "Asia/Jerusalem", seed: time.Date(2040, time.March, 23, 0, 0, 0, 0, time.UTC)},
+		{name: "Gaza_2040_hour50_rule", zone: "Asia/Gaza", seed: time.Date(2040, time.March, 24, 0, 0, 0, 0, time.UTC)},
+		{name: "Troll_2040_two_hour_shift", zone: "Antarctica/Troll", seed: time.Date(2040, time.March, 25, 0, 30, 0, 0, time.UTC)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rules, err := loadBundledRules(tt.zone)
+			if err != nil {
+				t.Fatalf("loadBundledRules(%q): %v", tt.zone, err)
+			}
+			_, transition := tt.seed.In(rules.Location()).ZoneBounds()
+			if transition.IsZero() || !transition.After(tt.seed) {
+				t.Fatalf("zone=%s seed=%s: ZoneBounds end=%s, want transition after seed", tt.zone, tt.seed, transition)
+			}
+			_, oldOffset := transition.Add(-time.Nanosecond).In(rules.Location()).Zone()
+			_, newOffset := transition.In(rules.Location()).Zone()
+			if oldOffset == newOffset {
+				t.Fatalf("zone=%s transition=%s: adjacent offsets equal %d", tt.zone, transition, oldOffset)
+			}
+			oldCivil := transition.UTC().Add(time.Duration(oldOffset) * time.Second)
+			newCivil := transition.UTC().Add(time.Duration(newOffset) * time.Second)
+			firstCivil, lastCivil := oldCivil, newCivil
+			if lastCivil.Before(firstCivil) {
+				firstCivil, lastCivil = lastCivil, firstCivil
+			}
+			midpoint := firstCivil.Add(lastCivil.Sub(firstCivil) / 2)
+			got := ProjectLocalTime(rules, midpoint.Year(), midpoint.Month(), midpoint.Day(), midpoint.Hour(), midpoint.Minute(), midpoint.Second())
+			if newOffset > oldOffset {
+				if got.Status != DSTNonexistent || len(got.Times) != 0 {
+					t.Fatalf("zone=%s gap midpoint %s: got %v, want DSTNonexistent", tt.zone, midpoint, got)
+				}
+				return
+			}
+			if got.Status != DSTAmbiguous || len(got.Times) != 2 {
+				t.Fatalf("zone=%s fold midpoint %s: got %v, want 2-way DSTAmbiguous", tt.zone, midpoint, got)
+			}
+			want := []time.Time{
+				midpoint.Add(-time.Duration(oldOffset) * time.Second),
+				midpoint.Add(-time.Duration(newOffset) * time.Second),
+			}
+			slices.SortFunc(want, func(a, b time.Time) int { return a.Compare(b) })
+			for i := range want {
+				if !got.Times[i].Equal(want[i]) {
+					t.Errorf("zone=%s fold midpoint %s: times[%d]=%s want %s", tt.zone, midpoint, i, got.Times[i], want[i])
+				}
+			}
+		})
+	}
+}
+
 func timeZoneRuntime() string {
 	return fmt.Sprintf(
 		"%s; ZONEINFO=%q; TZif snapshot loader",

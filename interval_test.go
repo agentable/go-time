@@ -380,6 +380,16 @@ func TestIntervalEmptyRelations(t *testing.T) {
 	outer := mustInterval(t, mustUnixSeconds(t, 0), mustUnixSeconds(t, 10))
 	for _, anchor := range []int64{-1, 0, 5, 10, 11} {
 		empty := mustInterval(t, mustUnixSeconds(t, anchor), mustUnixSeconds(t, anchor))
+		if !empty.IsEmpty() || empty.IsZero() {
+			t.Errorf("empty interval at %d: IsEmpty=%v IsZero=%v", anchor, empty.IsEmpty(), empty.IsZero())
+		}
+		if !empty.Adjacent(empty) {
+			t.Errorf("empty interval at %d should be adjacent to itself", anchor)
+		}
+		wantAdjOuter := anchor == 0 || anchor == 10
+		if outer.Adjacent(empty) != wantAdjOuter || empty.Adjacent(outer) != wantAdjOuter {
+			t.Errorf("Adjacent(outer, empty[%d]) = %v/%v, want %v", anchor, outer.Adjacent(empty), empty.Adjacent(outer), wantAdjOuter)
+		}
 		for _, point := range []int64{anchor - 1, anchor, anchor + 1} {
 			if empty.Contains(mustUnixSeconds(t, point)) {
 				t.Fatal("empty interval contains a moment")
@@ -416,10 +426,21 @@ func TestIntervalEmptyRelations(t *testing.T) {
 		for _, b := range intervals {
 			intersection, ok := a.Intersect(b)
 			reverse, rok := b.Intersect(a)
-			if a.Overlaps(b) != ok || ok != rok || ok && intersection != reverse {
+			if a.Overlaps(b) != ok || ok != rok || ok && !intersection.Equal(reverse) {
 				t.Errorf("relations disagree for %v, %v", a, b)
 			}
 		}
+	}
+	if !(Interval{}).IsEmpty() || !(Interval{}).IsZero() {
+		t.Error("zero Interval should be both empty and zero")
+	}
+	longSpan := mustInterval(t, mustUnixSeconds(t, 0), mustUnixSeconds(t, 400*365*86400))
+	if longSpan.IsEmpty() {
+		t.Error("400-year interval must not report IsEmpty()")
+	}
+	longSpanCopy := longSpan
+	if !longSpan.Equal(longSpanCopy) || longSpan.Equal(outer) {
+		t.Error("Interval.Equal mismatch")
 	}
 }
 

@@ -67,10 +67,14 @@ func newTimeError(sentinel error, message, input, hint string) *TimeError {
 func newTimeErrorWithCause(sentinel, cause error, message, input, hint string) *TimeError {
 	err := sentinel
 	if cause != nil {
-		err = errors.Join(sentinel, cause)
+		if errors.Is(cause, sentinel) {
+			err = cause
+		} else {
+			err = errors.Join(sentinel, cause)
+		}
 	}
 	return &TimeError{
-		Code:    codeForSentinel(sentinel),
+		Code:    codeBySentinel[sentinel],
 		Message: message,
 		Input:   input,
 		Hint:    hint,
@@ -99,8 +103,8 @@ func (e *TimeError) Unwrap() error {
 }
 
 // Sentinel errors — one per ErrorCode. Use these with errors.Is for
-// control-flow matching. Use errors.As(&te) to extract Input/Hint/Message
-// from a returned *TimeError.
+// control-flow matching. Use errors.As(err, &te) or errors.AsType[*TimeError](err)
+// to extract Input/Hint/Message from a returned *TimeError.
 var (
 	ErrEmptyInput        = errors.New("empty input")
 	ErrInvalidFormat     = errors.New("invalid format")
@@ -147,15 +151,6 @@ var sentinelByCode = func() map[ErrorCode]error {
 	}
 	return m
 }()
-
-func codeForSentinel(err error) ErrorCode {
-	for s, c := range codeBySentinel {
-		if errors.Is(err, s) {
-			return c
-		}
-	}
-	return ""
-}
 
 func sentinelForCode(code ErrorCode) error {
 	return sentinelByCode[code]

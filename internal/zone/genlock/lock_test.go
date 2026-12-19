@@ -24,8 +24,9 @@ func TestLoadAndVerify(t *testing.T) {
 	lockPath := filepath.Join(dir, "sources.json")
 	lockJSON := fmt.Sprintf(`{
   "iana": {"version": "2025b", "url": "https://example.test/zone.tab", "sha256": %q},
-  "cldr_windows": {"version": "release-48-1", "url": "https://example.test/windowsZones.xml", "sha256": %q}
-}`, digest, digest)
+  "cldr_windows": {"version": "release-48-1", "url": "https://example.test/windowsZones.xml", "sha256": %q},
+  "zoneinfo": {"version": "2026c", "url": "https://example.test/zoneinfo.zip", "sha256": %q}
+}`, digest, digest, digest)
 	if err := os.WriteFile(lockPath, []byte(lockJSON), 0o600); err != nil {
 		t.Fatalf("WriteFile(lock): %v", err)
 	}
@@ -125,6 +126,7 @@ func TestLoadAcceptsUppercaseSHA256(t *testing.T) {
 func validLockJSON(ianaVersion, digest string) string {
 	return fmt.Sprintf(`{
   "iana": {"version": %q, "url": "https://example.test/zone.tab", "sha256": %q},
-  "cldr_windows": {"version": "release-48-1", "url": "https://example.test/windowsZones.xml", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  "cldr_windows": {"version": "release-48-1", "url": "https://example.test/windowsZones.xml", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+  "zoneinfo": {"version": "2026c", "url": "https://example.test/zoneinfo.zip", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
 }`, ianaVersion, digest)
 }

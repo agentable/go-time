@@ -27,7 +27,7 @@ func TestParseIntervalRejectsAmbiguousDates(t *testing.T) {
 	// A valid first candidate must not hide an incompatible later candidate.
 	r := Parse("2026-11-01T01:30:00", WithZone(MustLoadZone("America/New_York")))
 	r.Candidates = append(r.Candidates, Parse("2026-11-01"))
-	if got := validateIntervalPart("interval", "end", r); !errors.Is(got.Error, ErrIncompatibleTypes) {
+	if got := validateIntervalPart("interval", "end", &r); !errors.Is(got.Error, ErrIncompatibleTypes) {
 		t.Errorf("mixed endpoint candidates accepted: %#v", got)
 	}
 }
@@ -326,9 +326,37 @@ func TestParseIntervalCompleteCandidates(t *testing.T) {
 		})
 	}
 	for _, input := range []string{"2026-11-01T01:30:00/-PT1H", "-PT1H/2026-11-01T01:30:00"} {
-		if _, err := ParseInterval(input, WithZone(zone)); !errors.Is(err, ErrInvalidDuration) {
+		_, err := ParseInterval(input, WithZone(zone))
+		if !errors.Is(err, ErrInvalidDuration) {
 			t.Errorf("negative interval length %s: %v", input, err)
 		}
+		var te *TimeError
+		if !errors.As(err, &te) {
+			t.Fatalf("negative interval length %s: want *TimeError, got %T", input, err)
+		}
+		var nested *TimeError
+		if errors.As(te.Unwrap(), &nested) {
+			t.Errorf("negative interval length %s: nested *TimeError inside Err: %#v", input, te)
+		}
+		if te.Input != input {
+			t.Errorf("negative interval length %s: Input = %q, want %q", input, te.Input, input)
+		}
+	}
+	// Directly verify intervalBuildError clones *TimeError without nesting and rewrites Input.
+	inner := newTimeError(ErrOverflow, "endpoint addition overflow", "inner-input", "use a smaller duration")
+	built := intervalBuildError("full/interval", inner)
+	if built.Status() != StatusInvalid || built.Error == nil || built.Error == inner {
+		t.Fatalf("intervalBuildError did not clone TimeError: %#v", built)
+	}
+	if built.Error.Input != "full/interval" || built.Error.Code != CodeOverflow || built.Error.Hint != inner.Hint {
+		t.Errorf("intervalBuildError lost structured details: %#v", built.Error)
+	}
+	var nested *TimeError
+	if errors.As(built.Error.Unwrap(), &nested) {
+		t.Errorf("intervalBuildError nested *TimeError inside Err: %#v", built.Error)
+	}
+	if inner.Input != "inner-input" {
+		t.Errorf("intervalBuildError mutated original inner TimeError: %q", inner.Input)
 	}
 }
 

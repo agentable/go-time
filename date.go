@@ -96,17 +96,14 @@ func (d Date) Add(p Period) (Date, error) {
 		monthIndex += 12
 		year--
 	}
-	if year < 0 || year > 9999 {
-		return dateAddOverflow(d, p)
-	}
 
 	month := time.Month(monthIndex + 1)
-	day := min(d.day, daysInMonth(int(year), month))
-	result := time.Date(int(year), month, day, 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(p.Days))
-	if result.Year() < 0 || result.Year() > 9999 {
+	day := min(d.day, daysInMonth(year, month))
+	serial := daysFromCivil(year, month, day) + int64(p.Days)
+	if serial < minCivilDay || serial > maxCivilDay {
 		return dateAddOverflow(d, p)
 	}
-	return dateFromTimeTrusted(result), nil
+	return civilFromDays(serial), nil
 }
 
 func dateAddOverflow(d Date, p Period) (Date, error) {
@@ -140,31 +137,72 @@ func (d Date) DaysUntil(other Date) (int, error) {
 	return other.dayNumber() - d.dayNumber(), nil
 }
 
+const (
+	minCivilDay int64 = -60       // 0000-01-01
+	maxCivilDay int64 = 3_652_364 // 9999-12-31
+)
+
 func (d Date) dayNumber() int {
-	year := d.year
-	month := int(d.month)
+	return int(daysFromCivil(int64(d.year), d.month, d.day))
+}
+
+func daysFromCivil(year int64, m time.Month, day int) int64 {
+	month := int64(m)
 	if month <= 2 {
 		year--
 	}
-
-	era := divFloor(year, 400)
+	era := divFloor64(year, 400)
 	yearOfEra := year - era*400
 	monthPrime := month - 3
 	if monthPrime < 0 {
 		monthPrime += 12
 	}
-	dayOfYear := (153*monthPrime+2)/5 + d.day - 1
+	dayOfYear := (153*monthPrime+2)/5 + int64(day) - 1
 	dayOfEra := yearOfEra*365 + yearOfEra/4 - yearOfEra/100 + dayOfYear
 	return era*146097 + dayOfEra
 }
 
-func divFloor(n, d int) int {
+func civilFromDays(z int64) Date {
+	era := divFloor64(z, 146097)
+	dayOfEra := z - era*146097
+	yearOfEra := (dayOfEra - dayOfEra/1460 + dayOfEra/36524 - dayOfEra/146096) / 365
+	year := yearOfEra + era*400
+	dayOfYear := dayOfEra - (365*yearOfEra + yearOfEra/4 - yearOfEra/100)
+	monthPrime := (5*dayOfYear + 2) / 153
+	day := dayOfYear - (153*monthPrime+2)/5 + 1
+	month := monthPrime + 3
+	if monthPrime >= 10 {
+		month -= 12
+	}
+	if month <= 2 {
+		year++
+	}
+	return dateFromComponents(int(year), time.Month(month), int(day))
+}
+
+func divFloor64(n, d int64) int64 {
 	q := n / d
 	r := n % d
 	if r != 0 && (r < 0) != (d < 0) {
 		q--
 	}
 	return q
+}
+
+func isLeapYear(year int64) bool {
+	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
+}
+
+var monthLengths = [13]int{0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+
+func daysInMonth(year int64, month time.Month) int {
+	if month == time.February && isLeapYear(year) {
+		return 29
+	}
+	if month < time.January || month > time.December {
+		return 0
+	}
+	return monthLengths[month]
 }
 
 // Compare returns -1 if d is before other, 0 if equal, 1 if d is after other.
@@ -221,7 +259,7 @@ func (d Date) DaysInMonth() (int, error) {
 			"use a year from 0000 through 9999 and a month from January through December",
 		)
 	}
-	return daysInMonth(d.year, d.month), nil
+	return daysInMonth(int64(d.year), d.month), nil
 }
 
 func (d Date) calendarQueryError() error {
@@ -239,12 +277,36 @@ func (d Date) calendarQueryError() error {
 // IsLeapYear reports whether the date's year is a leap year.
 // It is a year-only query and does not validate the month or day.
 func (d Date) IsLeapYear() bool {
-	return d.year%4 == 0 && (d.year%100 != 0 || d.year%400 == 0)
+	return isLeapYear(int64(d.year))
 }
 
 // String returns the ISO 8601 date string "YYYY-MM-DD".
 func (d Date) String() string {
-	return fmt.Sprintf("%04d-%02d-%02d", d.year, int(d.month), d.day)
+	if d.year < 0 || d.year > 9999 || d.month < 0 || d.month > 99 || d.day < 0 || d.day > 99 {
+		return fmt.Sprintf("%04d-%02d-%02d", d.year, int(d.month), d.day)
+	}
+	var buf [10]byte
+	return string(appendDate(buf[:0], d))
+}
+
+const asciiDigits = "0123456789"
+
+func appendDate(dst []byte, d Date) []byte {
+	y := d.year
+	m := int(d.month)
+	day := d.day
+	return append(dst,
+		asciiDigits[y/1000],
+		asciiDigits[(y/100)%10],
+		asciiDigits[(y/10)%10],
+		asciiDigits[y%10],
+		'-',
+		asciiDigits[m/10],
+		asciiDigits[m%10],
+		'-',
+		asciiDigits[day/10],
+		asciiDigits[day%10],
+	)
 }
 
 // MarshalJSON encodes the date as a JSON string.
@@ -263,11 +325,8 @@ func (d Date) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON decodes the date from a JSON string
 // and replaces d. Callers must not read or write the same receiver concurrently.
 func (d *Date) UnmarshalJSON(b []byte) error {
-	var value string
-	if err := unmarshalJSONWire(b, &value); err != nil {
-		return err
-	}
-	if err := requireJSONString("date", "", value); err != nil {
+	value, err := unmarshalJSONString(b, "date")
+	if err != nil {
 		return err
 	}
 	t, err := time.Parse("2006-01-02", value)
@@ -280,11 +339,7 @@ func (d *Date) UnmarshalJSON(b []byte) error {
 			"use a real calendar date such as 2026-03-27",
 		)
 	}
-	date, err := NewDate(t.Year(), t.Month(), t.Day())
-	if err != nil {
-		return err
-	}
-	*d = date
+	*d = dateFromTimeTrusted(t)
 	return nil
 }
 
@@ -297,9 +352,7 @@ func validateDateComponents(year, month, day int) string {
 	if day < 1 || day > 31 {
 		return fmt.Sprintf("invalid day %d: must be 1-31", day)
 	}
-	// More precise validation via time.Date normalization.
-	t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
-	if t.Month() != time.Month(month) || t.Day() != day {
+	if day > daysInMonth(int64(year), time.Month(month)) {
 		return fmt.Sprintf("date %04d-%02d-%02d does not exist", year, month, day)
 	}
 	return ""

@@ -190,18 +190,12 @@ func (i Instant) wireISO() (string, error) {
 // UnmarshalJSON decodes the instant from a JSON string
 // and replaces i. Callers must not read or write the same receiver concurrently.
 func (i *Instant) UnmarshalJSON(b []byte) error {
-	var value string
-	if err := unmarshalJSONWire(b, &value); err != nil {
-		return err
-	}
-	if err := requireJSONString("instant", "", value); err != nil {
+	value, err := unmarshalJSONString(b, "instant")
+	if err != nil {
 		return err
 	}
 	parsed, err := parseJSONInstant(value)
 	if err != nil {
-		return err
-	}
-	if err := parsed.ValidateWire(); err != nil {
 		return err
 	}
 	*i = parsed

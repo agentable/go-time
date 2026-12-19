@@ -36,7 +36,8 @@
 //
 // Localization and display formatting are intentionally out of scope. Bridge
 // gotime values to an external renderer through the [Instant.Std],
-// [DateTime.Std], and [Duration.Std] adapters.
+// [DateTime.Std], [Duration.Std], [Interval.StdRange], [Duration.Decompose],
+// and [Zone.Location] adapters.
 //
 // # Example — typed helper (most common)
 //

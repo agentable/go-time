@@ -438,7 +438,8 @@ func TestJSONUTCWireDomain(t *testing.T) {
 		t.Run(tc.iso, func(t *testing.T) {
 			instant := UnixNanos(1)
 			interval := mustInterval(t, UnixNanos(0), UnixNanos(1))
-			for _, c := range []struct {
+			dt := mustDateTime(mustDate(2026, time.January, 1), mustTime(0, 0, 0), UTC)
+			cases := []struct {
 				value  any
 				target any
 			}{
@@ -446,7 +447,14 @@ func TestJSONUTCWireDomain(t *testing.T) {
 				{map[string]string{"start": tc.iso, "end": tc.iso}, &interval},
 				{map[string]string{"start": "0000-01-01T00:00:00Z", "end": tc.iso}, &interval},
 				{map[string]string{"start": tc.iso, "end": "9999-12-31T23:59:59Z"}, &interval},
-			} {
+			}
+			if tc.overflow {
+				cases = append(cases, struct {
+					value  any
+					target any
+				}{map[string]string{"instant": tc.iso, "zone": "UTC"}, &dt})
+			}
+			for _, c := range cases {
 				before := mustJSON(t, c.target)
 				err := json.Unmarshal(mustJSON(t, c.value), c.target)
 				if tc.overflow {

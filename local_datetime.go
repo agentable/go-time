@@ -1,6 +1,7 @@
 package gotime
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -24,9 +25,38 @@ func NewLocalDateTime(d Date, t Time) LocalDateTime {
 	return LocalDateTime{Date: d, Time: t}
 }
 
+// IsZero reports whether both Date and Time are their Go zero values.
+func (ldt LocalDateTime) IsZero() bool { return ldt.Date.IsZero() && ldt.Time.IsZero() }
+
+// Equal reports whether ldt and other represent the same civil date and clock time.
+func (ldt LocalDateTime) Equal(other LocalDateTime) bool {
+	return ldt.Date.Equal(other.Date) && ldt.Time.Equal(other.Time)
+}
+
+// Compare orders civil wall-clock values lexicographically by Date then Time.
+// It does not compare timeline instants across zones or DST transitions.
+func (ldt LocalDateTime) Compare(other LocalDateTime) int {
+	return cmp.Or(ldt.Date.Compare(other.Date), ldt.Time.Compare(other.Time))
+}
+
+// Before reports whether ldt is lexicographically before other in civil wall-clock order.
+func (ldt LocalDateTime) Before(other LocalDateTime) bool { return ldt.Compare(other) < 0 }
+
+// After reports whether ldt is lexicographically after other in civil wall-clock order.
+func (ldt LocalDateTime) After(other LocalDateTime) bool { return ldt.Compare(other) > 0 }
+
 // String returns the ISO 8601 local date-time string "YYYY-MM-DDTHH:MM:SS[.fraction]".
 func (ldt LocalDateTime) String() string {
-	return ldt.Date.String() + "T" + ldt.Time.String()
+	d, t := ldt.Date, ldt.Time
+	if d.year < 0 || d.year > 9999 || d.month < 0 || d.month > 99 || d.day < 0 || d.day > 99 ||
+		t.hour < 0 || t.hour > 99 || t.minute < 0 || t.minute > 99 || t.second < 0 || t.second > 99 || t.nanosecond < 0 || t.nanosecond > 999_999_999 {
+		return d.String() + "T" + t.String()
+	}
+	var buf [29]byte
+	b := appendDate(buf[:0], d)
+	b = append(b, 'T')
+	b = appendTime(b, t)
+	return string(b)
 }
 
 // MarshalJSON encodes the local date-time as a JSON string.
@@ -53,11 +83,8 @@ func (ldt LocalDateTime) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON decodes the local date-time from a JSON string
 // and replaces ldt. Callers must not read or write the same receiver concurrently.
 func (ldt *LocalDateTime) UnmarshalJSON(b []byte) error {
-	var value string
-	if err := unmarshalJSONWire(b, &value); err != nil {
-		return err
-	}
-	if err := requireJSONString("local_datetime", "", value); err != nil {
+	value, err := unmarshalJSONString(b, "local_datetime")
+	if err != nil {
 		return err
 	}
 	parsed, err := time.Parse("2006-01-02T15:04:05", value)
@@ -120,19 +147,22 @@ type LocalResolution struct {
 // Resolve projects ldt into z and classifies DST gaps and overlaps explicitly.
 func (ldt LocalDateTime) Resolve(z Zone) LocalResolution {
 	z = normalizeZone(z)
+	if msg := validateDateComponents(ldt.Date.year, int(ldt.Date.month), ldt.Date.day); msg != "" {
+		return LocalResolution{Status: LocalInvalid, Zone: z, Local: ldt}
+	}
+	if msg := validateTimeComponents(ldt.Time.hour, ldt.Time.minute, ldt.Time.second, ldt.Time.nanosecond); msg != "" {
+		return LocalResolution{Status: LocalInvalid, Zone: z, Local: ldt}
+	}
+	return ldt.resolveValidated(z)
+}
+
+func (ldt LocalDateTime) resolveValidated(z Zone) LocalResolution {
+	z = normalizeZone(z)
 	result := LocalResolution{
 		Status: LocalInvalid,
 		Zone:   z,
 		Local:  ldt,
 	}
-
-	if msg := validateDateComponents(ldt.Date.year, int(ldt.Date.month), ldt.Date.day); msg != "" {
-		return result
-	}
-	if msg := validateTimeComponents(ldt.Time.hour, ldt.Time.minute, ldt.Time.second, ldt.Time.nanosecond); msg != "" {
-		return result
-	}
-
 	res := ianazone.ProjectLocalTime(
 		z.rules,
 		ldt.Date.year,
@@ -177,12 +207,7 @@ func (r LocalResolution) Only() (DateTime, error) {
 			"resolve the LocalDateTime again and use the returned candidate",
 		)
 	case LocalNonexistent:
-		return DateTime{}, newTimeError(
-			ErrNonexistentTime,
-			fmt.Sprintf("local time %s does not exist in %s", r.Local, r.zoneID()),
-			r.input(),
-			"choose a real wall-clock time after the DST gap or construct from an Instant",
-		)
+		return DateTime{}, nonexistentLocalTimeError(r.Local, r.zoneID(), r.input())
 	case LocalAmbiguous:
 		return DateTime{}, newTimeError(
 			ErrDuplicateTime,
@@ -229,4 +254,13 @@ func (r LocalResolution) input() string {
 
 func (r LocalResolution) zoneID() string {
 	return normalizeZone(r.Zone).ID()
+}
+
+func nonexistentLocalTimeError(local LocalDateTime, zoneID, input string) *TimeError {
+	return newTimeError(
+		ErrNonexistentTime,
+		fmt.Sprintf("local time %s does not exist in %s", local, zoneID),
+		input,
+		"choose an existing full local date and time in this zone, or specify an explicit UTC offset for an absolute instant",
+	)
 }

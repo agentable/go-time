@@ -73,7 +73,7 @@ type Warning struct {
 	// Message is a short human-readable description.
 	Message string `json:"message"`
 	// Hint suggests how to silence the warning.
-	Hint string `json:"hint,omitempty"`
+	Hint string `json:"hint,omitzero"`
 }
 
 // ParseResult holds the in-process outcome of Parse.
@@ -222,7 +222,7 @@ func (r ParseResult) MarshalJSON() ([]byte, error) {
 	switch r.status {
 	case StatusResolved:
 		wire.Kind = r.kind
-		wire.Value = parseResultValue(r)
+		wire.Value = parseResultValue(&r)
 		if !r.Zone.IsZero() {
 			wire.Zone = r.Zone.ID()
 		}
@@ -310,7 +310,7 @@ type parseResultWire struct {
 	Error      *TimeError    `json:"error,omitzero"`
 }
 
-func parseResultValue(r ParseResult) any {
+func parseResultValue(r *ParseResult) any {
 	if r.status != StatusResolved {
 		return nil
 	}

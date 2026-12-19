@@ -272,12 +272,17 @@ func TestResolveZone_Windows(t *testing.T) {
 }
 
 func TestResolveZone_RejectsFixedOffset(t *testing.T) {
-	tests := []string{"+08:00", "-05:00", "+0800", "-0530", "UTC+8", "UTC-5"}
+	tests := []string{"+08:00", "-05:00", "+0800", "-0530", "UTC+8", "UTC-5", "UTC-8", "-08:00"}
 	for _, tc := range tests {
 		_, err := ResolveZone(tc)
 		if !errors.Is(err, ErrInvalidZone) {
 			t.Errorf("ResolveZone(%q) error = %v, want ErrInvalidZone", tc, err)
 		}
+	}
+	// CLDR Windows zone names like "UTC-08" map to IANA Etc/GMT* identifiers.
+	z, err := ResolveZone("UTC-08")
+	if err != nil || z.ID() != "Etc/GMT+8" {
+		t.Errorf("ResolveZone(\"UTC-08\") = %v, %v; want Etc/GMT+8, nil", z, err)
 	}
 }
 

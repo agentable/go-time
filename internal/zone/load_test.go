@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentable/go-time/internal/zone/genlock"
 )
 
 func TestLoadWithoutHostData(t *testing.T) {
@@ -94,6 +96,11 @@ func TestLoadInvalidInput(t *testing.T) {
 	if _, err := loadSources("Test/Missing", []string{t.TempDir()}); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing source: %v", err)
 	}
+	for _, lookalike := range []string{"Asia/To\u212Ayo", "A\u017Fia/Tokyo"} {
+		if id, _, ok := ResolveLocation(lookalike); ok {
+			t.Errorf("ResolveLocation(%q) = %q, want false (non-ASCII fold)", lookalike, id)
+		}
+	}
 }
 
 func fixedTZif(offset int32) []byte {
@@ -107,21 +114,20 @@ func fixedTZif(offset int32) []byte {
 }
 
 func TestBundledRulesProjection(t *testing.T) {
-	archive, err := bundledArchive()
+	idx, err := bundledIndex()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range archive.File {
+	for _, entry := range idx.archive.File {
+		if !entry.Mode().IsRegular() {
+			continue
+		}
 		t.Run(entry.Name, func(t *testing.T) {
 			id, _, ok := ResolveLocation(strings.ToLower(entry.Name))
 			if !ok || id != entry.Name {
 				t.Fatalf("folded identity = %q, %v; want %q", id, ok, entry.Name)
 			}
-			data, err := readBundledZone(entry.Name)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rules, err := loadRules(entry.Name, data)
+			rules, err := loadBundledRules(entry.Name)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,6 +138,36 @@ func TestBundledRulesProjection(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCheckedInProvenanceAndCatalog(t *testing.T) {
+	t.Parallel()
+	lock, err := genlock.Load("sources.json")
+	if err != nil {
+		t.Fatalf("genlock.Load(sources.json): %v", err)
+	}
+	if err := lock.Zoneinfo.Verify("zoneinfo.zip"); err != nil {
+		t.Fatalf("Verify(zoneinfo.zip): %v", err)
+	}
+	if CatalogVersion != lock.IANA.Version {
+		t.Fatalf("CatalogVersion = %q, want locked IANA version %q", CatalogVersion, lock.IANA.Version)
+	}
+	for _, id := range Zones {
+		if _, err := Load(id); err != nil {
+			t.Errorf("catalog zone %q failed to load: %v", id, err)
+		}
+	}
+	r1, err := loadSources("Asia/Tokyo", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2, err := loadSources("Asia/Tokyo", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r1 != r2 {
+		t.Error("warm bundled fallback load returned distinct *Rules pointers, want cached immutable snapshot")
 	}
 }
 
@@ -162,4 +198,16 @@ func FuzzRulesProjection(f *testing.F) {
 		instant := time.Unix(seconds%200000000000, 0).UTC()
 		assertForwardCandidate(t, rules, instant)
 	})
+}
+
+func BenchmarkBundledLoad(b *testing.B) {
+	if _, err := loadSources("Asia/Tokyo", nil); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := loadSources("Asia/Tokyo", nil); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

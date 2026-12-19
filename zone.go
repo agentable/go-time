@@ -96,41 +96,81 @@ func (z Zone) IsZero() bool { return z.id == "" && z.rules == nil }
 // MarshalJSON encodes the zone as a JSON string.
 // The output is deterministic and never depends on time.Now().
 func (z Zone) MarshalJSON() ([]byte, error) {
-	z = normalizeZone(z)
-	if err := z.checkJSON(); err != nil {
+	id, err := normalizeZone(z).wireID()
+	if err != nil {
 		return nil, err
 	}
-	if isFixedOffsetID(z.ID()) {
-		return nil, newTimeError(
+	return json.Marshal(id)
+}
+
+func (z Zone) wireID() (string, error) {
+	if z.custom {
+		return "", newTimeError(ErrInvalidZone, "JSON cannot preserve custom timezone rules", z.ID(), "retain the original rule data, or explicitly convert a DateTime to UTC")
+	}
+	id := z.ID()
+	if isReservedOffsetLabel(id) {
+		return "", newTimeError(
 			ErrInvalidZone,
 			"fixed UTC offsets are not IANA zones",
-			z.ID(),
+			id,
 			"represent numeric offsets as instant syntax, not as zone identity",
 		)
 	}
-	return json.Marshal(z.ID())
+	return id, nil
 }
 
-func (z Zone) checkJSON() error {
-	if z.custom {
-		return newTimeError(ErrInvalidZone, "JSON cannot preserve custom timezone rules", z.ID(), "retain the original rule data, or explicitly convert a DateTime to UTC")
+// isReservedOffsetLabel reports whether id is a reserved numeric UTC offset
+// label (Z, ±H, ±HH, ±HHMM, ±H:MM, ±HH:MM, ±H:MM:SS, ±HH:MM:SS, or UTC±...).
+func isReservedOffsetLabel(id string) bool {
+	if id == "Z" || id == "z" {
+		return true
 	}
-	return nil
-}
-
-func isFixedOffsetID(id string) bool {
-	_, err := parseOffsetLocation(id)
-	return err == nil
+	rest := id
+	if len(rest) >= 4 && strings.EqualFold(rest[:3], "UTC") {
+		rest = rest[3:]
+	}
+	if len(rest) < 2 || (rest[0] != '+' && rest[0] != '-') {
+		return false
+	}
+	rest = rest[1:]
+	switch len(rest) {
+	case 1: // H
+		return rest[0] >= '0' && rest[0] <= '9'
+	case 2: // HH
+		h, ok := parseTwoDigits(rest[0], rest[1])
+		return ok && h <= 23
+	case 4: // HHMM or H:MM
+		if rest[1] == ':' {
+			h := int(rest[0] - '0')
+			m, ok := parseTwoDigits(rest[2], rest[3])
+			return rest[0] >= '0' && rest[0] <= '9' && ok && h <= 23 && m <= 59
+		}
+		h, okH := parseTwoDigits(rest[0], rest[1])
+		m, okM := parseTwoDigits(rest[2], rest[3])
+		return okH && okM && h <= 23 && m <= 59
+	case 5: // HH:MM
+		h, okH := parseTwoDigits(rest[0], rest[1])
+		m, okM := parseTwoDigits(rest[3], rest[4])
+		return rest[2] == ':' && okH && okM && h <= 23 && m <= 59
+	case 7: // H:MM:SS
+		m, okM := parseTwoDigits(rest[2], rest[3])
+		s, okS := parseTwoDigits(rest[5], rest[6])
+		return rest[1] == ':' && rest[4] == ':' && rest[0] >= '0' && rest[0] <= '9' && okM && okS && m <= 59 && s <= 59
+	case 8: // HH:MM:SS
+		h, okH := parseTwoDigits(rest[0], rest[1])
+		m, okM := parseTwoDigits(rest[3], rest[4])
+		s, okS := parseTwoDigits(rest[6], rest[7])
+		return rest[2] == ':' && rest[5] == ':' && okH && okM && okS && h <= 23 && m <= 59 && s <= 59
+	default:
+		return false
+	}
 }
 
 // UnmarshalJSON decodes the zone from a JSON string
 // and replaces z. Callers must not read or write the same receiver concurrently.
 func (z *Zone) UnmarshalJSON(b []byte) error {
-	var value string
-	if err := unmarshalJSONWire(b, &value); err != nil {
-		return err
-	}
-	if err := requireJSONString("zone", "", value); err != nil {
+	value, err := unmarshalJSONString(b, "zone")
+	if err != nil {
 		return err
 	}
 	loaded, err := LoadZone(value)
@@ -184,7 +224,7 @@ func ZoneCatalogVersion() string {
 // DateTimes cannot use the IANA-only JSON format and return ErrInvalidZone.
 func LoadZoneFromTZData(id string, data []byte) (Zone, error) {
 	if strings.TrimSpace(id) == "" || !utf8.ValidString(id) || strings.ContainsFunc(id, unicode.IsControl) ||
-		id == "UTC" || id == "Local" || isFixedOffsetID(id) {
+		id == "UTC" || id == "Local" || isReservedOffsetLabel(id) {
 		return Zone{}, newTimeError(ErrInvalidZone, "invalid custom timezone identifier", id, "use a nonblank name without controls, distinct from UTC, Local, and numeric offsets")
 	}
 	rules, err := ianazone.LoadData(id, data)

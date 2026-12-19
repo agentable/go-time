@@ -1,75 +1,30 @@
 package natural
 
-import (
-	"regexp"
-	"strconv"
-	"strings"
-)
-
-// Pre-compiled patterns for Hindi natural language expressions.
-var (
-	// reHiFuture matches "N unit में" or "N unit बाद" (in N units).
-	// Group 1: number, Group 2: unit word.
-	reHiFuture = regexp.MustCompile(`^(\d+)\s+(\S+)\s+(में|बाद)$`)
-
-	// reHiPast matches "N unit पहले" (N units ago).
-	// Group 1: number, Group 2: unit word.
-	reHiPast = regexp.MustCompile(`^(\d+)\s+(\S+)\s+पहले$`)
-)
-
-// hiUnits maps Hindi unit words to canonical names.
-var hiUnits = map[string]string{
-	"सेकंड":  "second",
-	"मिनट":   "minute",
-	"घंटे":   "hour",
-	"घंटा":   "hour",
-	"दिन":    "day",
-	"सप्ताह": "week",
-	"हफ्ते":  "week",
-	"महीने":  "month",
-	"महीना":  "month",
-}
-
-type hiParser struct{}
-
-func init() {
-	register(&hiParser{})
-}
-
-func (p *hiParser) canHandle(locale string) bool {
-	return matchesLocalePrefix(locale, "hi")
-}
-
-func (p *hiParser) parse(input string, ctx Context) (Result, bool) {
-	input = strings.TrimSpace(input)
-	base := midnight(ctx.RelativeTo)
-
-	switch input {
-	case "आज":
-		return dateResult(base), true
-	case "कल", "परसों":
-		days := int32(1)
-		if input == "परसों" {
-			days = 2
-		}
-		r := dateResult(base)
-		r.DateOffsets = []int32{-days, days}
-		return r, true
-	}
-
-	if m := reHiFuture.FindStringSubmatch(input); m != nil {
-		n, _ := strconv.ParseInt(m[1], 10, 64)
-		if canonical, ok := hiUnits[m[2]]; ok {
-			return relativeUnitResult(canonical, n), true
-		}
-	}
-
-	if m := reHiPast.FindStringSubmatch(input); m != nil {
-		n, _ := strconv.ParseInt(m[1], 10, 64)
-		if canonical, ok := hiUnits[m[2]]; ok {
-			return relativeUnitResult(canonical, -n), true
-		}
-	}
-
-	return Result{}, false
+var hiSpec = localeSpec{
+	prefixes: []string{"hi"},
+	relDays: []dayEntry{
+		{"आज", 0},
+	},
+	ambigDays: map[string][]int32{
+		"कल":    {-1, 1},
+		"परसों": {-2, 2},
+	},
+	units: map[string]unitKind{
+		"सेकंड":  unitSecond,
+		"मिनट":   unitMinute,
+		"घंटे":   unitHour,
+		"घंटा":   unitHour,
+		"दिन":    unitDay,
+		"सप्ताह": unitWeek,
+		"हफ्ते":  unitWeek,
+		"महीने":  unitMonth,
+		"महीना":  unitMonth,
+		"साल":    unitYear,
+		"वर्ष":   unitYear,
+	},
+	amounts: []amountRule{
+		{kind: amountNumUnitSuffix, marker: "में", past: false},
+		{kind: amountNumUnitSuffix, marker: "बाद", past: false},
+		{kind: amountNumUnitSuffix, marker: "पहले", past: true},
+	},
 }

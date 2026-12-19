@@ -1,151 +1,123 @@
 package natural
 
 import (
-	"regexp"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Pre-compiled patterns for English natural language expressions.
-var (
-	// reEnRelativeDate matches simple relative day names (case-insensitive via (?i)).
-	reEnRelativeDate = regexp.MustCompile(`(?i)^(today|tomorrow|yesterday|day after tomorrow|day before yesterday)$`)
-
-	// reEnWeekRelative matches "next/this/last <weekday>" expressions.
-	reEnWeekRelative = regexp.MustCompile(`(?i)^(next|this|last)\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)$`)
-
-	// reEnDateTime matches "<date_expr> at <hour>[:<min>] <am|pm>".
-	// Group 1: date phrase, Group 2: hour, Group 3: optional minutes, Group 4: am/pm
-	reEnDateTime = regexp.MustCompile(
-		`(?i)^(today|tomorrow|yesterday|day after tomorrow|day before yesterday|` +
-			`(?:next|this|last)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))` +
-			`\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)$`,
-	)
-
-	// reEnRelativeDurFuture matches "in N unit(s)".
-	reEnRelativeDurFuture = regexp.MustCompile(`(?i)^in\s+(\d+)\s+(second|minute|hour|day|week|month)s?$`)
-
-	// reEnRelativeDurPast matches "N unit(s) ago".
-	reEnRelativeDurPast = regexp.MustCompile(`(?i)^(\d+)\s+(second|minute|hour|day|week|month)s?\s+ago$`)
-)
-
-type enParser struct{}
-
-func init() {
-	register(&enParser{})
+var enSpec = localeSpec{
+	prefixes: []string{"en"},
+	caseFold: true,
+	relDays: []dayEntry{
+		{"day before yesterday", -2},
+		{"day after tomorrow", 2},
+		{"yesterday", -1},
+		{"tomorrow", 1},
+		{"today", 0},
+	},
+	parseDate:  parseEnWeekPrefix,
+	parseClock: parseEnClock,
+	units: map[string]unitKind{
+		"second":  unitSecond,
+		"seconds": unitSecond,
+		"minute":  unitMinute,
+		"minutes": unitMinute,
+		"hour":    unitHour,
+		"hours":   unitHour,
+		"day":     unitDay,
+		"days":    unitDay,
+		"week":    unitWeek,
+		"weeks":   unitWeek,
+		"month":   unitMonth,
+		"months":  unitMonth,
+		"year":    unitYear,
+		"years":   unitYear,
+	},
+	amounts: []amountRule{
+		{kind: amountPrefixNumUnit, marker: "in", past: false},
+		{kind: amountNumUnitSuffix, marker: "ago", past: true},
+	},
 }
 
-func (p *enParser) canHandle(locale string) bool {
-	return matchesLocalePrefix(locale, "en")
-}
-
-func (p *enParser) parse(input string, ctx Context) (Result, bool) {
-	lower := strings.ToLower(strings.TrimSpace(input))
-	base := midnight(ctx.RelativeTo)
-
-	if m := reEnRelativeDate.FindStringSubmatch(lower); m != nil {
-		return dateResult(enRelativeDateOffset(base, m[1])), true
+func parseEnWeekPrefix(s string, base time.Time) (time.Time, string, bool) {
+	mod, rest := cutWord(s)
+	if mod != "next" && mod != "this" && mod != "last" {
+		return time.Time{}, "", false
 	}
-
-	if m := reEnWeekRelative.FindStringSubmatch(lower); m != nil {
-		t := enWeekDate(base, m[1], m[2])
-		return dateResult(t), true
+	wdWord, tail := cutWord(rest)
+	wd, ok := enWeekdayName(wdWord)
+	if !ok {
+		return time.Time{}, "", false
 	}
-
-	if m := reEnDateTime.FindStringSubmatch(lower); m != nil {
-		datePart := m[1]
-		hourStr := m[2]
-		minStr := m[3]
-		ampm := strings.ToLower(m[4])
-
-		var dateBase time.Time
-		if reEnRelativeDate.MatchString(datePart) {
-			dateBase = enRelativeDateOffset(base, datePart)
-		} else if mm := reEnWeekRelative.FindStringSubmatch(datePart); mm != nil {
-			dateBase = enWeekDate(base, mm[1], mm[2])
-		} else {
-			return Result{}, false
-		}
-
-		hour, _ := strconv.Atoi(hourStr)
-		if hour < 1 || hour > 12 {
-			r := invalidResult(ErrorInvalidTime, "AM/PM hour must be between 1 and 12", "use 12am for midnight or 12pm for noon")
-			r.NeedsReference = true
-			return r, true
-		}
-		min := 0
-		if minStr != "" {
-			min, _ = strconv.Atoi(minStr)
-		}
-		hour = applyHourPeriod(hour, ampm, "am", "pm")
-		return datetimeAt(dateBase, hour, min), true
+	// Preserve a leading space marker in tail so parseEnClock knows whitespace separated date & "at".
+	if tail != "" {
+		tail = " " + tail
 	}
-
-	if m := reEnRelativeDurFuture.FindStringSubmatch(lower); m != nil {
-		n, _ := strconv.ParseInt(m[1], 10, 64)
-		return relativeUnitResult(m[2], n), true
-	}
-
-	if m := reEnRelativeDurPast.FindStringSubmatch(lower); m != nil {
-		n, _ := strconv.ParseInt(m[1], 10, 64)
-		return relativeUnitResult(m[2], -n), true
-	}
-
-	return Result{}, false
-}
-
-// enRelativeDateOffset maps an English relative-day keyword to midnight time.
-func enRelativeDateOffset(base time.Time, keyword string) time.Time {
-	switch keyword {
-	case "today":
-		return base
-	case "tomorrow":
-		return base.AddDate(0, 0, 1)
-	case "yesterday":
-		return base.AddDate(0, 0, -1)
-	case "day after tomorrow":
-		return base.AddDate(0, 0, 2)
-	case "day before yesterday":
-		return base.AddDate(0, 0, -2)
-	default:
-		return base
-	}
-}
-
-// enWeekDate computes the target weekday from modifier + weekday name.
-func enWeekDate(base time.Time, modifier, weekdayName string) time.Time {
-	wd := enWeekdayName(weekdayName)
-	switch modifier {
+	switch mod {
 	case "next":
-		return nextWeekday(base, wd)
+		return nextWeekday(base, wd), tail, true
 	case "this":
-		return thisWeekday(base, wd)
-	case "last":
-		return lastWeekday(base, wd)
+		return thisWeekday(base, wd), tail, true
 	default:
-		return base
+		return lastWeekday(base, wd), tail, true
 	}
 }
 
-// enWeekdayName maps an English weekday name (lower) to time.Weekday.
-func enWeekdayName(name string) time.Weekday {
+func parseEnClock(rest string) (int, int, Result, bool) {
+	if rest == "" || !isASCIISpace(rest[0]) {
+		return 0, 0, Result{}, false
+	}
+	atWord, rem := cutWord(rest)
+	if atWord != "at" || rem == "" {
+		return 0, 0, Result{}, false
+	}
+	hourDigits, rem := cutDigits(rem)
+	if len(hourDigits) < 1 || len(hourDigits) > 2 {
+		return 0, 0, Result{}, false
+	}
+	min := 0
+	if afterColon, hasColon := strings.CutPrefix(rem, ":"); hasColon {
+		minDigits, afterMin := cutDigits(afterColon)
+		if len(minDigits) != 2 {
+			return 0, 0, Result{}, false
+		}
+		min, _ = strconv.Atoi(minDigits)
+		rem = afterMin
+	}
+	rem = skipSpaces(rem)
+	if rem != "am" && rem != "pm" {
+		return 0, 0, Result{}, false
+	}
+	rawHour, _ := strconv.Atoi(hourDigits)
+	if rawHour < 1 || rawHour > 12 {
+		return 0, 0, invalidRelativeResult(ErrorInvalidTime, "AM/PM hour must be between 1 and 12", "use 12am for midnight or 12pm for noon"), true
+	}
+	if min < 0 || min > 59 {
+		return 0, 0, invalidRelativeResult(ErrorInvalidTime, fmt.Sprintf("invalid minute %d: must be 0-59", min), "use minutes 0-59"), true
+	}
+	hour, _ := applyHourPeriod(rawHour, rem, "am", "pm")
+	return hour, min, Result{}, true
+}
+
+func enWeekdayName(name string) (time.Weekday, bool) {
 	switch name {
 	case "monday":
-		return time.Monday
+		return time.Monday, true
 	case "tuesday":
-		return time.Tuesday
+		return time.Tuesday, true
 	case "wednesday":
-		return time.Wednesday
+		return time.Wednesday, true
 	case "thursday":
-		return time.Thursday
+		return time.Thursday, true
 	case "friday":
-		return time.Friday
+		return time.Friday, true
 	case "saturday":
-		return time.Saturday
+		return time.Saturday, true
 	case "sunday":
-		return time.Sunday
+		return time.Sunday, true
 	default:
-		return time.Monday
+		return 0, false
 	}
 }

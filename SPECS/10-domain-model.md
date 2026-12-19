@@ -27,7 +27,7 @@ Gregorian year query, including year zero. Invalid full-date queries use
 
 | Value | Meaning and behavior |
 | --- | --- |
-| `Instant{}`, `DateTime{}` | Go's zero instant in UTC, encodable as year 0001. Checked conversions still enforce their target ranges. |
+| `Instant{}`, `DateTime{}` | Go's zero instant in UTC, encodable as year 0001. Checked conversions still enforce their target ranges. `DateTime.IsZero` describes the zero representation (both instant and zone zero). |
 | `LocalDateTime{}`, `Date{}` | Invalid date components. Marshal and full-date operations match `ErrInvalidDate`. Zero local resolution produces `LocalInvalid`. |
 | `Time{}` | Valid midnight, encodes as `"00:00:00"` |
 | `Duration(0)` | Zero elapsed time, encodes as `"PT0S"` |

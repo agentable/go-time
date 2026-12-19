@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -27,11 +26,11 @@ var errInvalidPeriodText = errors.New("invalid period text")
 //	p := gotime.Period{Years: 1, Months: 3, Days: 7}
 type Period struct {
 	// Years is the calendar-year offset.
-	Years int32 `json:"years,omitzero"`
+	Years int32
 	// Months is the calendar-month offset.
-	Months int32 `json:"months,omitzero"`
+	Months int32
 	// Days is the calendar-day offset.
-	Days int32 `json:"days,omitzero"`
+	Days int32
 }
 
 // NewPeriod creates a Period from calendar year, month, and day components.
@@ -160,11 +159,8 @@ func (p Period) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON decodes the period from a JSON string
 // and replaces p. Callers must not read or write the same receiver concurrently.
 func (p *Period) UnmarshalJSON(b []byte) error {
-	var value string
-	if err := unmarshalJSONWire(b, &value); err != nil {
-		return err
-	}
-	if err := requireJSONString("period", "", value); err != nil {
+	value, err := unmarshalJSONString(b, "period")
+	if err != nil {
 		return err
 	}
 	parsed, err := parsePeriodText(value)
@@ -181,49 +177,117 @@ func (p *Period) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// periodTextRE matches period text with calendar components.
-// Groups: (1)sign (2)years (3)months (4)weeks (5)days
-var periodTextRE = regexp.MustCompile(
-	`^(-?)P(?:([+-]?\d+)Y)?(?:([+-]?\d+)M)?(?:([+-]?\d+)W)?(?:([+-]?\d+)D)?$`,
-)
+// scanWirePeriod scans (-?)P([+-]?\d+Y)?([+-]?\d+M)?([+-]?\d+W)?([+-]?\d+D)? without regexes.
+func scanWirePeriod(s string) (neg bool, y, mo, w, d string, ok bool) {
+	if rest, cut := strings.CutPrefix(s, "-"); cut {
+		neg = true
+		s = rest
+	}
+	s, ok = strings.CutPrefix(s, "P")
+	if !ok || s == "" {
+		return false, "", "", "", "", false
+	}
+	units := [4]byte{'Y', 'M', 'W', 'D'}
+	dests := [4]*string{&y, &mo, &w, &d}
+	unitIdx := 0
+	i := 0
+	for i < len(s) {
+		start := i
+		if s[i] == '+' || s[i] == '-' {
+			i++
+		}
+		digStart := i
+		for i < len(s) && isASCIIDigit(s[i]) {
+			i++
+		}
+		if i == digStart || i >= len(s) {
+			return false, "", "", "", "", false
+		}
+		tag := s[i]
+		matched := false
+		for unitIdx < len(units) {
+			if units[unitIdx] == tag {
+				*dests[unitIdx] = s[start:i]
+				unitIdx++
+				matched = true
+				break
+			}
+			unitIdx++
+		}
+		if !matched {
+			return false, "", "", "", "", false
+		}
+		i++
+	}
+	if y == "" && mo == "" && w == "" && d == "" {
+		return false, "", "", "", "", false
+	}
+	return neg, y, mo, w, d, true
+}
 
-// parsePeriodText parses period text with calendar components.
+// parsePeriodText parses wire period text with integer calendar components.
 func parsePeriodText(s string) (Period, error) {
-	m := periodTextRE.FindStringSubmatch(s)
-	if m == nil {
+	neg, y, mo, w, d, ok := scanWirePeriod(s)
+	if !ok {
 		return Period{}, fmt.Errorf("period %q: %w", s, errInvalidPeriodText)
 	}
-	if m[2] == "" && m[3] == "" && m[4] == "" && m[5] == "" {
+	p, _, err := accumulatePeriodComponents(neg, y, mo, w, d)
+	if err != nil {
+		if errors.Is(err, ErrOverflow) {
+			return Period{}, fmt.Errorf("period %q: %w: %w", s, errInvalidPeriodText, ErrOverflow)
+		}
 		return Period{}, fmt.Errorf("period %q: %w", s, errInvalidPeriodText)
 	}
-	neg := m[1] == "-"
-	if neg && hasSignedPeriodComponent(m[2:6]) {
-		return Period{}, fmt.Errorf("period %q combines a leading sign with component signs: %w", s, errInvalidPeriodText)
+	return p, nil
+}
+
+// accumulatePeriodComponents is the single owner for Period component sign,
+// integer, and int32-range validation across ParsePeriod and Period.UnmarshalJSON.
+func accumulatePeriodComponents(neg bool, yRaw, mRaw, wRaw, dRaw string) (Period, string, error) {
+	raws := [4]string{yRaw, mRaw, wRaw, dRaw}
+	if neg && hasSignedPeriodComponent(raws[:]) {
+		return Period{}, "", fmt.Errorf("period combines a leading sign with component signs: %w", ErrInvalidPeriod)
 	}
-	y, ok := parsePeriodWireComponent(m[2], neg)
-	if !ok {
-		return Period{}, fmt.Errorf("period years component %q: %w", m[2], errInvalidPeriodText)
+	var years, months, weeks, days int64
+	for _, component := range [...]struct {
+		raw    string
+		name   string
+		target *int64
+	}{
+		{yRaw, "year", &years},
+		{mRaw, "month", &months},
+		{wRaw, "week", &weeks},
+		{dRaw, "day", &days},
+	} {
+		if component.raw == "" {
+			continue
+		}
+		n, ok := parsePeriodWireMagnitude(component.raw)
+		if !ok {
+			if strings.ContainsAny(component.raw, ".,") {
+				return Period{}, component.name, ErrInvalidPeriod
+			}
+			return Period{}, component.name, ErrOverflow
+		}
+		*component.target = n
 	}
-	mo, ok := parsePeriodWireComponent(m[3], neg)
-	if !ok {
-		return Period{}, fmt.Errorf("period months component %q: %w", m[3], errInvalidPeriodText)
-	}
-	w, ok := parsePeriodWireMagnitude(m[4])
-	if !ok {
-		return Period{}, fmt.Errorf("period weeks component %q: %w", m[4], errInvalidPeriodText)
-	}
-	d, ok := parsePeriodWireMagnitude(m[5])
-	if !ok {
-		return Period{}, fmt.Errorf("period days component %q: %w", m[5], errInvalidPeriodText)
-	}
-	totalDays := w*7 + d
+
+	totalDays := weeks*7 + days
 	if neg {
-		totalDays = -totalDays
+		years, months, totalDays = -years, -months, -totalDays
 	}
-	if totalDays > math.MaxInt32 || totalDays < math.MinInt32 {
-		return Period{}, fmt.Errorf("period days component overflows int32: %w", errInvalidPeriodText)
+	p, ok := periodFromInt64(years, months, totalDays)
+	if !ok {
+		switch {
+		case years < math.MinInt32 || years > math.MaxInt32:
+			return Period{}, "year", ErrOverflow
+		case months < math.MinInt32 || months > math.MaxInt32:
+			return Period{}, "month", ErrOverflow
+		default:
+			return Period{}, "day", ErrOverflow
+		}
 	}
-	return Period{Years: y, Months: mo, Days: int32(totalDays)}, nil
+	return p, "", nil
 }
 
 func hasSignedPeriodComponent(components []string) bool {
@@ -233,20 +297,6 @@ func hasSignedPeriodComponent(components []string) bool {
 		}
 	}
 	return false
-}
-
-func parsePeriodWireComponent(s string, negative bool) (int32, bool) {
-	n, ok := parsePeriodWireMagnitude(s)
-	if !ok {
-		return 0, false
-	}
-	if negative {
-		n = -n
-	}
-	if n < math.MinInt32 || n > math.MaxInt32 {
-		return 0, false
-	}
-	return int32(n), true
 }
 
 func parsePeriodWireMagnitude(s string) (int64, bool) {

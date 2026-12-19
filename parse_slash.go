@@ -27,9 +27,25 @@ var slashDateOrders = map[string]slashDateOrder{
 //     calendar date, or both identify the same date, return it; otherwise
 //     return Ambiguous candidates so
 //     the caller can pick.
-func parseSlashDate(input string, m []string, cfg *config) ParseResult {
-	a, b, year := atoi(m[1]), atoi(m[2]), atoi(m[3])
+//
+// scanSlashDate scans 1..2 digits / 1..2 digits / 4 digits without regexes.
+func scanSlashDate(s string) (a, b, year int, ok bool) {
+	a, i, ok := scan1Or2Digits(s, 0)
+	if !ok || i >= len(s) || s[i] != '/' {
+		return 0, 0, 0, false
+	}
+	b, i, ok = scan1Or2Digits(s, i+1)
+	if !ok || i+5 != len(s) || s[i] != '/' {
+		return 0, 0, 0, false
+	}
+	year, ok = parseFourDigits(s[i+1:])
+	if !ok {
+		return 0, 0, 0, false
+	}
+	return a, b, year, true
+}
 
+func parseSlashDate(input string, a, b, year int, cfg *config) ParseResult {
 	if order, ok := slashDateOrderForTag(cfg.lang); ok {
 		return resolvedSlashDate(input, a, b, year, order == slashMonthFirst, cfg)
 	}
@@ -95,14 +111,22 @@ func resolvedSlashDate(input string, a, b, year int, monthFirst bool, cfg *confi
 
 func ambiguousSlashDate(input string, a, b, year int, cfg *config) ParseResult {
 	c1 := resolvedSlashDate(input, a, b, year, true, cfg)
-	c1.Warnings = append(c1.Warnings, Warning{Code: WarnInferredCalendar, Message: "month-first interpretation (e.g. en-US)"})
+	c1.Warnings = append(c1.Warnings, Warning{
+		Code:    WarnInferredCalendar,
+		Message: "month-first interpretation (e.g. en-US)",
+		Hint:    "pass WithInputLocale(language.AmericanEnglish) or use ISO 8601 YYYY-MM-DD",
+	})
 	c2 := resolvedSlashDate(input, a, b, year, false, cfg)
-	c2.Warnings = append(c2.Warnings, Warning{Code: WarnInferredCalendar, Message: "day-first interpretation (e.g. en-GB)"})
+	c2.Warnings = append(c2.Warnings, Warning{
+		Code:    WarnInferredCalendar,
+		Message: "day-first interpretation (e.g. en-GB)",
+		Hint:    "pass WithInputLocale(language.BritishEnglish) or use ISO 8601 YYYY-MM-DD",
+	})
 	return ParseResult{
 		status:     StatusAmbiguous,
 		kind:       KindDate,
 		Input:      input,
-		Zone:       cfg.zone,
+		Reference:  cfg.relativeTo,
 		Candidates: []ParseResult{c1, c2},
 		ambiguity:  ambiguityDateOrder,
 	}

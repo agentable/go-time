@@ -3,7 +3,6 @@ package gotime
 import (
 	"cmp"
 	"fmt"
-	"strings"
 	"time"
 
 	"encoding/json/v2"
@@ -41,7 +40,8 @@ func timeFromComponents(hour, minute, second, nanosecond int) Time {
 
 // TimeFromTime extracts the clock time from a time.Time.
 func TimeFromTime(t time.Time) Time {
-	return timeFromComponents(t.Hour(), t.Minute(), t.Second(), t.Nanosecond())
+	h, m, s := t.Clock()
+	return timeFromComponents(h, m, s, t.Nanosecond())
 }
 
 // Hour returns the hour component (0-23).
@@ -86,11 +86,45 @@ func (t Time) After(other Time) bool {
 
 // String returns the canonical clock time as "HH:MM:SS[.fraction]".
 func (t Time) String() string {
-	if t.nanosecond == 0 {
-		return fmt.Sprintf("%02d:%02d:%02d", t.hour, t.minute, t.second)
+	if t.hour < 0 || t.hour > 99 || t.minute < 0 || t.minute > 99 || t.second < 0 || t.second > 99 || t.nanosecond < 0 || t.nanosecond > 999_999_999 {
+		if t.nanosecond == 0 {
+			return fmt.Sprintf("%02d:%02d:%02d", t.hour, t.minute, t.second)
+		}
+		return fmt.Sprintf("%02d:%02d:%02d.%09d", t.hour, t.minute, t.second, t.nanosecond)
 	}
-	frac := strings.TrimRight(fmt.Sprintf("%09d", t.nanosecond), "0")
-	return fmt.Sprintf("%02d:%02d:%02d.%s", t.hour, t.minute, t.second, frac)
+	var buf [18]byte
+	return string(appendTime(buf[:0], t))
+}
+
+func appendTime(dst []byte, t Time) []byte {
+	dst = append(dst,
+		asciiDigits[t.hour/10],
+		asciiDigits[t.hour%10],
+		':',
+		asciiDigits[t.minute/10],
+		asciiDigits[t.minute%10],
+		':',
+		asciiDigits[t.second/10],
+		asciiDigits[t.second%10],
+	)
+	if t.nanosecond == 0 {
+		return dst
+	}
+	dst = append(dst, '.')
+	return appendTrimmedNanos(dst, t.nanosecond)
+}
+
+func appendTrimmedNanos(dst []byte, ns int) []byte {
+	var frac [9]byte
+	for i := 8; i >= 0; i-- {
+		frac[i] = asciiDigits[ns%10]
+		ns /= 10
+	}
+	end := 9
+	for end > 0 && frac[end-1] == '0' {
+		end--
+	}
+	return append(dst, frac[:end]...)
 }
 
 // MarshalJSON encodes the time as a JSON string.
@@ -109,11 +143,8 @@ func (t Time) MarshalJSON() ([]byte, error) {
 // UnmarshalJSON decodes the time from a JSON string
 // and replaces t. Callers must not read or write the same receiver concurrently.
 func (t *Time) UnmarshalJSON(b []byte) error {
-	var value string
-	if err := unmarshalJSONWire(b, &value); err != nil {
-		return err
-	}
-	if err := requireJSONString("time", "", value); err != nil {
+	value, err := unmarshalJSONString(b, "time")
+	if err != nil {
 		return err
 	}
 	parsed, err := time.Parse("15:04:05", value)

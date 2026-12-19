@@ -1,11 +1,7 @@
 package zone
 
-import (
-	"strings"
-)
-
-// ResolveLocation resolves an IANA name, case-insensitive IANA name, Windows
-// timezone name into a canonical ID and rule snapshot.
+// ResolveLocation resolves an IANA name, ASCII case-insensitive IANA name, or
+// Windows timezone name into a canonical ID and rule snapshot.
 func ResolveLocation(id string) (string, *Rules, bool) {
 	if id == "" || id == "Local" {
 		return "", nil, false
@@ -31,14 +27,14 @@ func ResolveLocation(id string) (string, *Rules, bool) {
 }
 
 func findCanonicalCase(id string) (string, bool) {
-	archive, err := bundledArchive()
+	lower, ok := asciiLower(id)
+	if !ok {
+		return "", false
+	}
+	idx, err := bundledIndex()
 	if err != nil {
 		return "", false
 	}
-	for _, entry := range archive.File {
-		if strings.EqualFold(entry.Name, id) {
-			return entry.Name, true
-		}
-	}
-	return "", false
+	canonical, ok := idx.folded[lower]
+	return canonical, ok
 }

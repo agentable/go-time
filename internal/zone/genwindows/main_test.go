@@ -169,8 +169,9 @@ func writeLock(t *testing.T, dir, cldrDigest string) string {
 	path := filepath.Join(dir, "sources-"+cldrDigest[:8]+".json")
 	body := fmt.Sprintf(`{
   "iana": {"version": "2025b", "url": "https://example.test/zone.tab", "sha256": %q},
-  "cldr_windows": {"version": "release-48-1", "url": "https://example.test/windowsZones.xml", "sha256": %q}
-}`, strings.Repeat("1", 64), cldrDigest)
+  "cldr_windows": {"version": "release-48-1", "url": "https://example.test/windowsZones.xml", "sha256": %q},
+  "zoneinfo": {"version": "2026c", "url": "https://example.test/zoneinfo.zip", "sha256": %q}
+}`, strings.Repeat("1", 64), cldrDigest, strings.Repeat("2", 64))
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatalf("WriteFile(lock): %v", err)
 	}

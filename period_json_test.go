@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -117,5 +118,45 @@ func TestPeriodUnmarshalRejectsLegacyAndDuplicateFields(t *testing.T) {
 				t.Fatalf("Unmarshal changed receiver: got %v, want %v", got, original)
 			}
 		})
+	}
+}
+
+func TestPeriod_UnmarshalJSONPreservesOverflowAndHasNoObjectTags(t *testing.T) {
+	t.Parallel()
+	typ := reflect.TypeFor[Period]()
+	for i := range typ.NumField() {
+		if tag := typ.Field(i).Tag; tag != "" {
+			t.Errorf("Period.%s has dead struct tag %q, want empty", typ.Field(i).Name, tag)
+		}
+	}
+	for _, iso := range []string{"P2147483648D", "P2147483648Y", "P500000000W", "P+306783378W+2D"} {
+		t.Run(iso, func(t *testing.T) {
+			t.Parallel()
+			original := Period{Years: 1}
+			got := original
+			err := json.Unmarshal([]byte(fmt.Sprintf(`%q`, iso)), &got)
+			if !errors.Is(err, ErrInvalidPeriod) || !errors.Is(err, ErrOverflow) || !errors.Is(err, errInvalidPeriodText) {
+				t.Fatalf("Unmarshal(%q) error = %v, want ErrInvalidPeriod + ErrOverflow + errInvalidPeriodText", iso, err)
+			}
+			te, ok := errors.AsType[*TimeError](err)
+			if !ok || te.Code != CodeInvalidPeriod || te.Hint == "" {
+				t.Fatalf("Unmarshal(%q) detail = %#v, want CodeInvalidPeriod with hint", iso, te)
+			}
+			if got != original {
+				t.Fatalf("Unmarshal(%q) mutated receiver", iso)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		iso  string
+		want Period
+	}{
+		{"-P2147483648D", Period{Days: math.MinInt32}},
+		{"-P306783378W2D", Period{Days: math.MinInt32}},
+	} {
+		var got Period
+		if err := json.Unmarshal([]byte(fmt.Sprintf(`%q`, tc.iso)), &got); err != nil || got != tc.want {
+			t.Errorf("Unmarshal(%q) = %+v, %v; want %+v, nil", tc.iso, got, err, tc.want)
+		}
 	}
 }

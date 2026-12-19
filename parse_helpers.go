@@ -3,25 +3,16 @@ package gotime
 import (
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 	"time"
 )
 
 var errInvalidOffset = errors.New("invalid timezone offset")
-
-const (
-	maxInt32 = int64(1<<31 - 1)
-	maxInt64 = int64(1<<63 - 1)
-	minInt64 = -1 << 63
-)
 
 func resolvedResult(input string, kind Kind, cfg *config) ParseResult {
 	return ParseResult{
 		status:    StatusResolved,
 		kind:      kind,
 		Input:     input,
-		Zone:      cfg.zone,
 		Reference: cfg.relativeTo,
 	}
 }
@@ -38,25 +29,14 @@ func normalizeOffset(offset string) string {
 	if offset == "Z" || offset == "z" {
 		return "Z"
 	}
-	// Remove colon if missing: +0900 -> +09:00
 	if len(offset) == 5 {
 		return offset[:3] + ":" + offset[3:]
 	}
 	return offset
 }
 
-func parseOffsetLocation(offset string) (*time.Location, error) {
-	norm := normalizeOffset(offset)
-	seconds, err := parseOffsetSeconds(norm)
-	if err != nil {
-		return nil, err
-	}
-	return time.FixedZone(norm, seconds), nil
-}
-
 func parseOffsetSeconds(norm string) (int, error) {
-	// Parse +/-HH:MM
-	if len(norm) < 6 {
+	if len(norm) != 6 || norm[3] != ':' {
 		return 0, errInvalidOffset
 	}
 	sign := 1
@@ -67,29 +47,19 @@ func parseOffsetSeconds(norm string) (int, error) {
 	default:
 		return 0, errInvalidOffset
 	}
-	h, err1 := strconv.Atoi(norm[1:3])
-	m, err2 := strconv.Atoi(norm[4:6])
-	if err1 != nil || err2 != nil || h > 23 || m > 59 {
+	h, okH := parseTwoDigits(norm[1], norm[2])
+	m, okM := parseTwoDigits(norm[4], norm[5])
+	if !okH || !okM || h > 23 || m > 59 {
 		return 0, errInvalidOffset
 	}
 	return sign * (h*3600 + m*60), nil
 }
 
-func parseDateComponents(dateStr string) (year, mon, day int) {
-	yearPart, rest, ok := strings.Cut(dateStr, "-")
-	if !ok {
-		return 0, 0, 0
+func parseTwoDigits(a, b byte) (int, bool) {
+	if a < '0' || a > '9' || b < '0' || b > '9' {
+		return 0, false
 	}
-	monPart, dayPart, ok := strings.Cut(rest, "-")
-	if !ok || strings.Contains(dayPart, "-") {
-		return 0, 0, 0
-	}
-	return atoi(yearPart), atoi(monPart), atoi(dayPart)
-}
-
-func atoi(s string) int {
-	n, _ := strconv.Atoi(s)
-	return n
+	return int(a-'0')*10 + int(b-'0'), true
 }
 
 func localDateTimeWarnings(cfg *config, z Zone, truncated bool) []Warning {
@@ -127,11 +97,6 @@ func duplicateTimeWarning(t time.Time) Warning {
 	}
 }
 
-func hasTruncatedFraction(s string) bool {
-	idx := strings.IndexAny(s, ".,")
-	return idx >= 0 && len(s[idx+1:]) > 9
-}
-
 func parseSecondFraction(frac string) (int, bool) {
 	if frac == "" {
 		return 0, false
@@ -140,7 +105,10 @@ func parseSecondFraction(frac string) (int, bool) {
 	if truncated {
 		frac = frac[:9]
 	}
-	nanoseconds := atoi(frac)
+	nanoseconds := 0
+	for i := range len(frac) {
+		nanoseconds = nanoseconds*10 + int(frac[i]-'0')
+	}
 	for range 9 - len(frac) {
 		nanoseconds *= 10
 	}

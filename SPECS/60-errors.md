@@ -156,7 +156,9 @@ cause when one exists.
 Duration JSON keeps `ErrInvalidDuration` as its outer semantic category.
 Both a component overflow and an overflow of the component sum also retain
 `ErrOverflow`, independent of whether the same value uses seconds or an H/M/S
-decomposition. Excess decimal precision is not a range overflow.
+decomposition. Excess decimal precision is not a range overflow. Period JSON
+likewise keeps `ErrInvalidPeriod` as its outer semantic category while retaining
+`ErrOverflow` when any component or combined week/day count overflows `int32`.
 
 ## Public Panics
 

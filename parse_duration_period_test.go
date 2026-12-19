@@ -3,6 +3,7 @@ package gotime
 import (
 	"errors"
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -17,8 +18,8 @@ func TestParseDurationPrecisionAndRange(t *testing.T) {
 		{"PT0.0000000000S", 0, ErrInvalidDuration},
 		{"PT0.0000000001H", 0, ErrInvalidDuration},
 		{"PT0.000000001S", Nanosecond, nil},
-		{"PT9223372036.854775807S", Duration(maxInt64), nil},
-		{"-PT9223372036.854775808S", Duration(minInt64), nil},
+		{"PT9223372036.854775807S", Duration(math.MaxInt64), nil},
+		{"-PT9223372036.854775808S", Duration(math.MinInt64), nil},
 		{"PT9223372036.854775808S", 0, ErrOverflow},
 		{"-PT9223372036.854775809S", 0, ErrOverflow},
 	} {
@@ -271,5 +272,40 @@ func TestParse_Period_RejectsLeadingAndComponentSigns(t *testing.T) {
 				t.Fatalf("ParsePeriod(%q) error = %v, want ErrInvalidPeriod", input, err)
 			}
 		})
+	}
+}
+
+func TestParse_Duration_RejectsNonFinalFraction(t *testing.T) {
+	t.Parallel()
+	for _, input := range []string{"PT1.5H30M", "PT1.5H10S", "PT1M0.5M10S", "PT0.5H0.5M0.5S", "PT1,5H30M"} {
+		if _, err := ParseDuration(input); !errors.Is(err, ErrInvalidDuration) && !errors.Is(err, ErrInvalidFormat) {
+			t.Errorf("ParseDuration(%q) error = %v, want ErrInvalidDuration", input, err)
+		}
+	}
+	for _, input := range []string{"PT1.5H30M", "PT1.5H10S", "PT0.5H0.5M0.5S", "PT1,5H30M"} {
+		if _, err := ParseDuration(input); !errors.Is(err, ErrInvalidDuration) {
+			t.Errorf("ParseDuration(%q) error = %v, want ErrInvalidDuration", input, err)
+		}
+	}
+}
+
+func TestParse_Period_OverflowNamesExactComponent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{"P2147483648Y", "year"},
+		{"P2147483648M", "month"},
+		{"P2147483648D", "day"},
+	} {
+		_, err := ParsePeriod(tc.input)
+		te, ok := errors.AsType[*TimeError](err)
+		if !errors.Is(err, ErrOverflow) || !ok {
+			t.Fatalf("ParsePeriod(%q) = %v, want ErrOverflow *TimeError", tc.input, err)
+		}
+		if !strings.Contains(te.Message, tc.want) {
+			t.Errorf("ParsePeriod(%q) Message = %q, want %q", tc.input, te.Message, tc.want)
+		}
 	}
 }

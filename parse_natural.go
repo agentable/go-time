@@ -12,18 +12,18 @@ func tryParseNatural(input string, cfg *config) (ParseResult, bool) {
 	if cfg.lang.IsRoot() {
 		return ParseResult{}, false
 	}
+	locale := cfg.lang.String()
+	if !natural.SupportsLocale(locale) {
+		return ParseResult{}, false
+	}
 
 	var reference time.Time
 	if cfg.referenceSet && cfg.zoneSet {
 		projected := cfg.relativeTo.Std().In(cfg.zone.Location())
-		reference = time.Date(
-			projected.Year(), projected.Month(), projected.Day(),
-			projected.Hour(), projected.Minute(), projected.Second(), projected.Nanosecond(),
-			time.UTC,
-		)
+		reference = time.Date(projected.Year(), projected.Month(), projected.Day(), 0, 0, 0, 0, time.UTC)
 	}
 	ctx := natural.Context{
-		Locale:     cfg.lang.String(),
+		Locale:     locale,
 		RelativeTo: reference,
 	}
 
@@ -57,6 +57,7 @@ func resultFromNatural(input string, r *natural.Result, cfg *config) ParseResult
 			)
 		}
 		pr := resolvedResult(input, KindDate, cfg)
+		pr.Zone = cfg.zone
 		pr.date = dateFromComponents(r.Year, r.Month, r.Day)
 		if len(r.DateOffsets) != 0 {
 			base := pr.date
@@ -67,6 +68,7 @@ func resultFromNatural(input string, r *natural.Result, cfg *config) ParseResult
 					return invalidResult(input, ErrInvalidDate, "a possible natural date is outside the supported civil domain", "use an explicit date between 0000-01-01 and 9999-12-31")
 				}
 				candidate := resolvedResult(input, KindDate, cfg)
+				candidate.Zone = cfg.zone
 				candidate.date = date
 				pr.Candidates = append(pr.Candidates, candidate)
 			}

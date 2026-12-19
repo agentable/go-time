@@ -91,7 +91,7 @@ the zero value; parse option presence is tracked separately.
 "Asia/Tokyo"
 ```
 
-It never emits offset, abbreviation, DST flags, or any field that would require a reference instant. A zero `Zone` marshals as `"UTC"` to match its total UTC projection behavior. Fixed UTC offsets are not zone identities; `ResolveZone("+08:00")` and `ResolveZone("UTC+8")` return `ErrInvalidZone`, and marshaling an internally malformed fixed-offset `Zone` returns `ErrInvalidZone` instead of emitting `"+08:00"`.
+It never emits offset, abbreviation, DST flags, or any field that would require a reference instant. A zero `Zone` marshals as `"UTC"` to match its total UTC projection behavior. Fixed UTC offsets are not zone identities; `ResolveZone("+08:00")` and `ResolveZone("UTC+8")` return `ErrInvalidZone`, and marshaling an internally malformed fixed-offset `Zone` returns `ErrInvalidZone` instead of emitting `"+08:00"`. (The six CLDR Windows zone identifiers `"UTC+12"`, `"UTC+13"`, `"UTC-02"`, `"UTC-08"`, `"UTC-09"`, and `"UTC-11"` are mapped by `ResolveZone` to their canonical IANA `Etc/GMT*` targets.)
 
 Encoding an already-loaded Zone or DateTime uses its held rules and does not
 reload the zone from the environment. Replacing or deleting rule files cannot
@@ -105,7 +105,7 @@ possible UTC offsets are derived from the same TZif bytes. Loads search the
 bundled runtime archive. `ZONEINFO` is captured on first load. Platform-specific packed stores are not read; deployment
 can select a directory or ZIP explicitly. Missing or invalid entries fall through
 to later sources, and an unknown identity returns `ErrInvalidZone`. The bundled
-archive's source and checksum are maintained in `internal/zone/zoneinfo.md`.
+archive's source and checksum are locked in `internal/zone/sources.json` and documented in `internal/zone/zoneinfo.md`.
 
 RFC 3339 values with numeric offsets parse to `Instant`. The offset is syntax for an absolute moment, not a persisted zone identity.
 

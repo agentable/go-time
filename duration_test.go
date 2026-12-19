@@ -239,8 +239,8 @@ func TestDuration_Std_RoundTrip(t *testing.T) {
 }
 
 func TestDuration_UnitProjectionMatchesStdlib(t *testing.T) {
-	for _, d := range []Duration{9007199999999999, -9007199999999999, 1, -1, Duration(math.MaxInt64), Duration(math.MinInt64)} {
-		if d.Seconds() != d.Std().Seconds() || d.Minutes() != d.Std().Minutes() || d.Hours() != d.Std().Hours() {
+	for _, d := range []Duration{0, 9007199999999999, -9007199999999999, 1, -1, 1500*Microsecond + 999*Nanosecond, Duration(math.MaxInt64), Duration(math.MinInt64)} {
+		if d.Microseconds() != d.Std().Microseconds() || d.Milliseconds() != d.Std().Milliseconds() || d.Seconds() != d.Std().Seconds() || d.Minutes() != d.Std().Minutes() || d.Hours() != d.Std().Hours() {
 			t.Errorf("unit projection differs from stdlib for %d nanoseconds", d.Nanoseconds())
 		}
 	}

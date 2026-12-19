@@ -19,7 +19,8 @@ type Option func(*config)
 //
 // The argument is a golang.org/x/text/language Tag — the de facto standard
 // representation of BCP-47 language tags in Go. Construct it via
-// language.MustParse("zh-Hans"), language.Chinese, or similar.
+// language.MustParse("zh-Hans"), language.SimplifiedChinese, language.English,
+// or similar.
 //
 // Only the language identity is consumed; Unicode -u- extensions (hour
 // cycle, calendar, numbering system) are ignored because they describe
@@ -43,7 +44,7 @@ func WithInputLocale(tag language.Tag) Option {
 // instant can be interpreted in an explicit calendar frame.
 func WithZone(zone Zone) Option {
 	return func(c *config) {
-		c.zone = zone
+		c.zone = normalizeZone(zone)
 		c.zoneSet = true
 	}
 }

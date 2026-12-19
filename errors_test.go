@@ -347,3 +347,21 @@ func TestPublicSentinels_HaveBehaviorProducer(t *testing.T) {
 		}
 	}
 }
+
+func TestNewTimeErrorWithCause_AvoidsSelfJoinAndUsesDirectCode(t *testing.T) {
+	t.Parallel()
+	te := newTimeErrorWithCause(ErrOverflow, ErrOverflow, "overflow", "in", "hint")
+	if !errors.Is(te.Err, ErrOverflow) {
+		t.Fatalf("Err = %#v, want ErrOverflow", te.Err)
+	}
+	if _, joined := te.Err.(interface{ Unwrap() []error }); joined {
+		t.Errorf("Err = %#v, want bare ErrOverflow without errors.Join", te.Err)
+	}
+	if te.Code != CodeOverflow {
+		t.Errorf("Code = %s, want %s", te.Code, CodeOverflow)
+	}
+	dual := newTimeErrorWithCause(ErrInvalidDuration, ErrOverflow, "dur overflow", "in", "hint")
+	if dual.Code != CodeInvalidDuration {
+		t.Errorf("dual sentinel Code = %s, want %s", dual.Code, CodeInvalidDuration)
+	}
+}

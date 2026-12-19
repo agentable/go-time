@@ -1,219 +1,169 @@
 package natural
 
-import (
-	"regexp"
-	"strconv"
-	"strings"
-)
-
-// latinVocab holds the vocabulary for one Latin-script (or Cyrillic) locale family.
-type latinVocab struct {
-	// localePrefix is the BCP 47 language subtag (e.g. "fr", "de").
-	localePrefix string
-	// Relative-date keywords.
-	today, tomorrow, yesterday string
-	// futurePat matches "prefix N unit" future expressions.
-	// Group 1: number, Group 2: unit word.
-	futurePat *regexp.Regexp
-	// pastPat matches past expressions.
-	// Group 1: number, Group 2: unit word (or number-first for Russian).
-	pastPat *regexp.Regexp
-	// units maps unit words (lower-case) to canonical unit names.
-	units map[string]string
-}
-
-// latinVocabs is the dispatch table for all supported Latin/Cyrillic locales.
-var latinVocabs = []latinVocab{
-	{
-		localePrefix: "fr",
-		today:        "aujourd'hui",
-		tomorrow:     "demain",
-		yesterday:    "hier",
-		futurePat:    regexp.MustCompile(`(?i)^dans\s+(\d+)\s+(\S+)$`),
-		pastPat:      regexp.MustCompile(`(?i)^il\s+y\s+a\s+(\d+)\s+(\S+)$`),
-		units: map[string]string{
-			"seconde":  "second",
-			"secondes": "second",
-			"minute":   "minute",
-			"minutes":  "minute",
-			"heure":    "hour",
-			"heures":   "hour",
-			"jour":     "day",
-			"jours":    "day",
-			"semaine":  "week",
-			"semaines": "week",
-			"mois":     "month",
-		},
+var frSpec = localeSpec{
+	prefixes: []string{"fr"},
+	caseFold: true,
+	relDays: []dayEntry{
+		{"aujourd'hui", 0},
+		{"demain", 1},
+		{"hier", -1},
 	},
-	{
-		localePrefix: "de",
-		today:        "heute",
-		tomorrow:     "morgen",
-		yesterday:    "gestern",
-		futurePat:    regexp.MustCompile(`(?i)^in\s+(\d+)\s+(\S+)$`),
-		pastPat:      regexp.MustCompile(`(?i)^vor\s+(\d+)\s+(\S+)$`),
-		units: map[string]string{
-			"sekunde":  "second",
-			"sekunden": "second",
-			"minute":   "minute",
-			"minuten":  "minute",
-			"stunde":   "hour",
-			"stunden":  "hour",
-			"tag":      "day",
-			"tagen":    "day",
-			"tage":     "day",
-			"woche":    "week",
-			"wochen":   "week",
-			"monat":    "month",
-			"monate":   "month",
-			"monaten":  "month",
-		},
+	units: map[string]unitKind{
+		"seconde":  unitSecond,
+		"secondes": unitSecond,
+		"minute":   unitMinute,
+		"minutes":  unitMinute,
+		"heure":    unitHour,
+		"heures":   unitHour,
+		"jour":     unitDay,
+		"jours":    unitDay,
+		"semaine":  unitWeek,
+		"semaines": unitWeek,
+		"mois":     unitMonth,
+		"an":       unitYear,
+		"ans":      unitYear,
 	},
-	{
-		localePrefix: "es",
-		today:        "hoy",
-		tomorrow:     "mañana",
-		yesterday:    "ayer",
-		futurePat:    regexp.MustCompile(`(?i)^en\s+(\d+)\s+(\S+)$`),
-		pastPat:      regexp.MustCompile(`(?i)^hace\s+(\d+)\s+(\S+)$`),
-		units: map[string]string{
-			"segundo":  "second",
-			"segundos": "second",
-			"minuto":   "minute",
-			"minutos":  "minute",
-			"hora":     "hour",
-			"horas":    "hour",
-			"día":      "day",
-			"días":     "day",
-			"dia":      "day",
-			"dias":     "day",
-			"semana":   "week",
-			"semanas":  "week",
-			"mes":      "month",
-			"meses":    "month",
-		},
-	},
-	{
-		localePrefix: "pt",
-		today:        "hoje",
-		tomorrow:     "amanhã",
-		yesterday:    "ontem",
-		futurePat:    regexp.MustCompile(`(?i)^em\s+(\d+)\s+(\S+)$`),
-		pastPat:      regexp.MustCompile(`(?i)^h[aá]\s+(\d+)\s+(\S+)$`),
-		units: map[string]string{
-			"segundo":  "second",
-			"segundos": "second",
-			"minuto":   "minute",
-			"minutos":  "minute",
-			"hora":     "hour",
-			"horas":    "hour",
-			"dia":      "day",
-			"dias":     "day",
-			"semana":   "week",
-			"semanas":  "week",
-			"mês":      "month",
-			"mes":      "month",
-			"meses":    "month",
-		},
-	},
-	{
-		localePrefix: "ru",
-		today:        "сегодня",
-		tomorrow:     "завтра",
-		yesterday:    "вчера",
-		// Future: "через N unit"
-		futurePat: regexp.MustCompile(`^через\s+(\d+)\s+(\S+)$`),
-		// Past: "N unit назад" — number comes first
-		pastPat: regexp.MustCompile(`^(\d+)\s+(\S+)\s+назад$`),
-		units: map[string]string{
-			"секунда": "second",
-			"секунду": "second",
-			"секунды": "second",
-			"секунд":  "second",
-			"минута":  "minute",
-			"минуту":  "minute",
-			"минуты":  "minute",
-			"минут":   "minute",
-			"час":     "hour",
-			"часа":    "hour",
-			"часов":   "hour",
-			"день":    "day",
-			"дня":     "day",
-			"дней":    "day",
-			"неделя":  "week",
-			"неделю":  "week",
-			"недели":  "week",
-			"недель":  "week",
-			"месяц":   "month",
-			"месяца":  "month",
-			"месяцев": "month",
-		},
+	amounts: []amountRule{
+		{kind: amountPrefixNumUnit, marker: "dans", past: false},
+		{kind: amountPrefixNumUnit, marker: "il y a", past: true},
 	},
 }
 
-// latinParser dispatches to the appropriate vocab based on locale.
-type latinParser struct{}
-
-func init() {
-	register(&latinParser{})
+var deSpec = localeSpec{
+	prefixes: []string{"de"},
+	caseFold: true,
+	relDays: []dayEntry{
+		{"heute", 0},
+		{"morgen", 1},
+		{"gestern", -1},
+	},
+	units: map[string]unitKind{
+		"sekunde":  unitSecond,
+		"sekunden": unitSecond,
+		"minute":   unitMinute,
+		"minuten":  unitMinute,
+		"stunde":   unitHour,
+		"stunden":  unitHour,
+		"tag":      unitDay,
+		"tagen":    unitDay,
+		"tage":     unitDay,
+		"woche":    unitWeek,
+		"wochen":   unitWeek,
+		"monat":    unitMonth,
+		"monate":   unitMonth,
+		"monaten":  unitMonth,
+		"jahr":     unitYear,
+		"jahre":    unitYear,
+		"jahren":   unitYear,
+	},
+	amounts: []amountRule{
+		{kind: amountPrefixNumUnit, marker: "in", past: false},
+		{kind: amountPrefixNumUnit, marker: "vor", past: true},
+	},
 }
 
-func (p *latinParser) canHandle(locale string) bool {
-	return latinVocabFor(locale) != nil
+var esSpec = localeSpec{
+	prefixes: []string{"es"},
+	caseFold: true,
+	relDays: []dayEntry{
+		{"hoy", 0},
+		{"mañana", 1},
+		{"ayer", -1},
+	},
+	units: map[string]unitKind{
+		"segundo":  unitSecond,
+		"segundos": unitSecond,
+		"minuto":   unitMinute,
+		"minutos":  unitMinute,
+		"hora":     unitHour,
+		"horas":    unitHour,
+		"día":      unitDay,
+		"días":     unitDay,
+		"dia":      unitDay,
+		"dias":     unitDay,
+		"semana":   unitWeek,
+		"semanas":  unitWeek,
+		"mes":      unitMonth,
+		"meses":    unitMonth,
+		"año":      unitYear,
+		"años":     unitYear,
+		"ano":      unitYear,
+		"anos":     unitYear,
+	},
+	amounts: []amountRule{
+		{kind: amountPrefixNumUnit, marker: "en", past: false},
+		{kind: amountPrefixNumUnit, marker: "hace", past: true},
+	},
 }
 
-func (p *latinParser) parse(input string, ctx Context) (Result, bool) {
-	v := latinVocabFor(ctx.Locale)
-	if v == nil {
-		return Result{}, false
-	}
-
-	lower := strings.ToLower(strings.TrimSpace(input))
-	base := midnight(ctx.RelativeTo)
-
-	switch lower {
-	case strings.ToLower(v.today):
-		return dateResult(base), true
-	case strings.ToLower(v.tomorrow):
-		return dateResult(base.AddDate(0, 0, 1)), true
-	case strings.ToLower(v.yesterday):
-		return dateResult(base.AddDate(0, 0, -1)), true
-	}
-
-	if v.futurePat != nil {
-		if m := v.futurePat.FindStringSubmatch(input); m != nil {
-			n, _ := strconv.ParseInt(m[1], 10, 64)
-			if canonical, ok := v.lookupUnit(strings.ToLower(m[2])); ok {
-				return relativeUnitResult(canonical, n), true
-			}
-		}
-	}
-
-	if v.pastPat != nil {
-		if m := v.pastPat.FindStringSubmatch(input); m != nil {
-			n, _ := strconv.ParseInt(m[1], 10, 64)
-			if canonical, ok := v.lookupUnit(strings.ToLower(m[2])); ok {
-				return relativeUnitResult(canonical, -n), true
-			}
-		}
-	}
-
-	return Result{}, false
+var ptSpec = localeSpec{
+	prefixes: []string{"pt"},
+	caseFold: true,
+	relDays: []dayEntry{
+		{"hoje", 0},
+		{"amanhã", 1},
+		{"ontem", -1},
+	},
+	units: map[string]unitKind{
+		"segundo":  unitSecond,
+		"segundos": unitSecond,
+		"minuto":   unitMinute,
+		"minutos":  unitMinute,
+		"hora":     unitHour,
+		"horas":    unitHour,
+		"dia":      unitDay,
+		"dias":     unitDay,
+		"semana":   unitWeek,
+		"semanas":  unitWeek,
+		"mês":      unitMonth,
+		"mes":      unitMonth,
+		"meses":    unitMonth,
+		"ano":      unitYear,
+		"anos":     unitYear,
+	},
+	amounts: []amountRule{
+		{kind: amountPrefixNumUnit, marker: "em", past: false},
+		{kind: amountPrefixNumUnit, marker: "há", past: true},
+		{kind: amountPrefixNumUnit, marker: "ha", past: true},
+	},
 }
 
-// latinVocabFor returns the vocab entry matching the given locale, or nil.
-func latinVocabFor(locale string) *latinVocab {
-	for i := range latinVocabs {
-		v := &latinVocabs[i]
-		if matchesLocalePrefix(locale, v.localePrefix) {
-			return v
-		}
-	}
-	return nil
-}
-
-// lookupUnit resolves a (lowercased) unit word to its canonical name.
-func (v *latinVocab) lookupUnit(word string) (string, bool) {
-	canonical, ok := v.units[word]
-	return canonical, ok
+var ruSpec = localeSpec{
+	prefixes: []string{"ru"},
+	caseFold: true,
+	relDays: []dayEntry{
+		{"сегодня", 0},
+		{"завтра", 1},
+		{"вчера", -1},
+	},
+	units: map[string]unitKind{
+		"секунда": unitSecond,
+		"секунду": unitSecond,
+		"секунды": unitSecond,
+		"секунд":  unitSecond,
+		"минута":  unitMinute,
+		"минуту":  unitMinute,
+		"минуты":  unitMinute,
+		"минут":   unitMinute,
+		"час":     unitHour,
+		"часа":    unitHour,
+		"часов":   unitHour,
+		"день":    unitDay,
+		"дня":     unitDay,
+		"дней":    unitDay,
+		"неделя":  unitWeek,
+		"неделю":  unitWeek,
+		"недели":  unitWeek,
+		"недель":  unitWeek,
+		"месяц":   unitMonth,
+		"месяца":  unitMonth,
+		"месяцев": unitMonth,
+		"год":     unitYear,
+		"года":    unitYear,
+		"лет":     unitYear,
+	},
+	amounts: []amountRule{
+		{kind: amountPrefixNumUnit, marker: "через", past: false},
+		{kind: amountNumUnitSuffix, marker: "назад", past: true},
+	},
 }

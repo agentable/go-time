@@ -16,7 +16,7 @@ package gotime
 // ParseInstant parses input and returns an Instant or an error.
 func ParseInstant(input string, opts ...Option) (Instant, error) {
 	r := Parse(input, opts...)
-	if err := parseResultError(r, KindInstant); err != nil {
+	if err := parseResultError(&r, KindInstant); err != nil {
 		return Instant{}, err
 	}
 	return r.instant, nil
@@ -25,7 +25,7 @@ func ParseInstant(input string, opts ...Option) (Instant, error) {
 // ParseDateTime parses input and returns a DateTime or an error.
 func ParseDateTime(input string, opts ...Option) (DateTime, error) {
 	r := Parse(input, opts...)
-	if err := parseResultError(r, KindDateTime); err != nil {
+	if err := parseResultError(&r, KindDateTime); err != nil {
 		return DateTime{}, err
 	}
 	return r.dateTime, nil
@@ -34,7 +34,7 @@ func ParseDateTime(input string, opts ...Option) (DateTime, error) {
 // ParseLocalDateTime parses input and returns a LocalDateTime or an error.
 func ParseLocalDateTime(input string, opts ...Option) (LocalDateTime, error) {
 	r := Parse(input, opts...)
-	if err := parseResultError(r, KindLocalDateTime); err != nil {
+	if err := parseResultError(&r, KindLocalDateTime); err != nil {
 		return LocalDateTime{}, err
 	}
 	return r.localDateTime, nil
@@ -43,7 +43,7 @@ func ParseLocalDateTime(input string, opts ...Option) (LocalDateTime, error) {
 // ParseDate parses input and returns a Date or an error.
 func ParseDate(input string, opts ...Option) (Date, error) {
 	r := Parse(input, opts...)
-	if err := parseResultError(r, KindDate); err != nil {
+	if err := parseResultError(&r, KindDate); err != nil {
 		return Date{}, err
 	}
 	return r.date, nil
@@ -52,7 +52,7 @@ func ParseDate(input string, opts ...Option) (Date, error) {
 // ParseTime parses input and returns a Time or an error.
 func ParseTime(input string, opts ...Option) (Time, error) {
 	r := Parse(input, opts...)
-	if err := parseResultError(r, KindTime); err != nil {
+	if err := parseResultError(&r, KindTime); err != nil {
 		return Time{}, err
 	}
 	return r.timeVal, nil
@@ -63,7 +63,7 @@ func ParseTime(input string, opts ...Option) (Time, error) {
 // ParsePeriod for those.
 func ParseDuration(input string, opts ...Option) (Duration, error) {
 	r := Parse(input, opts...)
-	if err := parseResultError(r, KindDuration); err != nil {
+	if err := parseResultError(&r, KindDuration); err != nil {
 		return 0, err
 	}
 	return r.duration, nil
@@ -74,7 +74,7 @@ func ParseDuration(input string, opts ...Option) (Duration, error) {
 // for those.
 func ParsePeriod(input string, opts ...Option) (Period, error) {
 	r := Parse(input, opts...)
-	if err := parseResultError(r, KindPeriod); err != nil {
+	if err := parseResultError(&r, KindPeriod); err != nil {
 		return Period{}, err
 	}
 	return r.period, nil
@@ -83,7 +83,7 @@ func ParsePeriod(input string, opts ...Option) (Period, error) {
 // ParseInterval parses input and returns an Interval or an error.
 func ParseInterval(input string, opts ...Option) (Interval, error) {
 	r := Parse(input, opts...)
-	if err := parseResultError(r, KindInterval); err != nil {
+	if err := parseResultError(&r, KindInterval); err != nil {
 		return Interval{}, err
 	}
 	return r.interval, nil
@@ -92,7 +92,7 @@ func ParseInterval(input string, opts ...Option) (Interval, error) {
 // parseResultError maps a ParseResult to a typed (value, error) error half.
 // Returns nil if r is Resolved with the requested Kind and no truncated
 // precision; otherwise returns a *TimeError appropriate to the failure mode.
-func parseResultError(r ParseResult, want Kind) error {
+func parseResultError(r *ParseResult, want Kind) error {
 	switch r.status {
 	case StatusResolved:
 		if r.kind == want {
@@ -142,7 +142,7 @@ func parseResultError(r ParseResult, want Kind) error {
 	}
 }
 
-func ambiguityDetails(r ParseResult) (string, error) {
+func ambiguityDetails(r *ParseResult) (string, error) {
 	switch r.ambiguity {
 	case ambiguityDuplicateTime:
 		return "call Parse to inspect candidates and choose the intended offset", ErrDuplicateTime

@@ -38,8 +38,10 @@ Period text preserves the full signed component domain.
 ## Ordering and intervals
 
 `Compare` returns -1, 0, or 1. Instant and DateTime order by timeline point,
-Date by calendar day, and Time by local clock fields. Use standard-library
-selection helpers with these comparators.
+Date by calendar day, Time by local clock fields, and LocalDateTime
+lexicographically by civil Date then Time. Use standard-library selection
+helpers with these comparators. `Interval.IsEmpty` tests `[t, t)` without
+overflowing on long intervals, and `Interval.Equal` compares endpoints.
 
 | Operation | Contract |
 | --- | --- |

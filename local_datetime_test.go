@@ -3,6 +3,8 @@ package gotime
 import (
 	"bytes"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,8 +80,19 @@ func TestLocalDateTimeResolveSkippedDate(t *testing.T) {
 	if got := len(resolution.Candidates); got != 0 {
 		t.Fatalf("Resolve candidates = %d, want 0", got)
 	}
-	if _, err := resolution.Only(); !errors.Is(err, ErrNonexistentTime) {
+	_, err := resolution.Only()
+	if !errors.Is(err, ErrNonexistentTime) {
 		t.Fatalf("Only() error = %v, want ErrNonexistentTime", err)
+	}
+	var te *TimeError
+	if !errors.As(err, &te) {
+		t.Fatalf("Only() error = %T, want *TimeError", err)
+	}
+	if !strings.Contains(te.Message, "2011-12-30T12:00:00") || !strings.Contains(te.Message, "Pacific/Apia") {
+		t.Errorf("Message = %q, want full date/time and zone", te.Message)
+	}
+	if strings.Contains(te.Hint, "DST gap") || te.Hint == "" {
+		t.Errorf("Hint = %q, must not assume DST gap for skipped calendar date", te.Hint)
 	}
 }
 
@@ -335,5 +348,31 @@ func TestLocalDateTimeMarshalJSON_RejectsInvalidComponents(t *testing.T) {
 				t.Fatalf("Marshal(%v) error = %#v, want TimeError with hint", tc.ldt, err)
 			}
 		})
+	}
+}
+
+func TestLocalDateTimeComparisonAndIsZero(t *testing.T) {
+	t.Parallel()
+	var zero LocalDateTime
+	if !zero.IsZero() {
+		t.Error("LocalDateTime{}.IsZero() = false, want true")
+	}
+	if NewLocalDateTime(Date{}, mustTime(0, 0, 1)).IsZero() {
+		t.Error("LocalDateTime with non-zero Time should not be zero")
+	}
+	a := NewLocalDateTime(mustDate(2026, time.March, 27), mustTime(9, 0, 0))
+	b := NewLocalDateTime(mustDate(2026, time.March, 27), timeFromComponents(9, 0, 0, 1))
+	c := NewLocalDateTime(mustDate(2026, time.March, 28), mustTime(0, 0, 0))
+	aCopy := a
+	if !a.Equal(aCopy) || a.Equal(b) {
+		t.Error("Equal failed")
+	}
+	if !a.Before(b) || !b.Before(c) || !c.After(b) || !b.After(a) || a.Before(aCopy) || a.After(aCopy) {
+		t.Error("Before/After ordering failed")
+	}
+	items := []LocalDateTime{c, a, b}
+	slices.SortFunc(items, LocalDateTime.Compare)
+	if !items[0].Equal(a) || !items[1].Equal(b) || !items[2].Equal(c) {
+		t.Errorf("sorted = %v, want [%v %v %v]", items, a, b, c)
 	}
 }

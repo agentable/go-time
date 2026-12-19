@@ -20,10 +20,11 @@ type Source struct {
 	SHA256  string `json:"sha256"`
 }
 
-// Lock identifies every upstream timezone generator input.
+// Lock identifies every upstream timezone generator and bundled-archive input.
 type Lock struct {
 	IANA        Source `json:"iana"`
 	CLDRWindows Source `json:"cldr_windows"`
+	Zoneinfo    Source `json:"zoneinfo"`
 }
 
 // Load reads a source lock.
@@ -40,6 +41,9 @@ func Load(path string) (Lock, error) {
 		return Lock{}, err
 	}
 	if err := lock.CLDRWindows.validate("cldr_windows"); err != nil {
+		return Lock{}, err
+	}
+	if err := lock.Zoneinfo.validate("zoneinfo"); err != nil {
 		return Lock{}, err
 	}
 	return lock, nil

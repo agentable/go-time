@@ -720,8 +720,8 @@ func TestParseNaturalJapaneseKoreanHourDomain(t *testing.T) {
 				r := Parse(input, opts...)
 				_, err := ParseDateTime(input, opts...)
 				var detail *TimeError
-				if r.Status() != StatusInvalid || !errors.Is(r.Error, ErrInvalidTime) || !errors.Is(err, ErrInvalidTime) || !errors.As(err, &detail) || detail.Input != input || detail.Hint == "" {
-					t.Errorf("%s: status=%s error=%v", input, r.Status(), err)
+				if r.Status() != StatusInvalid || !errors.Is(r.Error, ErrInvalidTime) || !errors.Is(err, ErrInvalidTime) || !errors.As(err, &detail) || detail.Input != input || detail.Hint == "" || strings.Contains(detail.Message, "-1") {
+					t.Errorf("%s: status=%s error=%v msg=%q", input, r.Status(), err, detail.Message)
 				}
 			}
 		}

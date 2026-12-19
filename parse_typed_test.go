@@ -432,7 +432,7 @@ func TestParseDate_InvalidPropagatesError(t *testing.T) {
 }
 
 func TestParseResultError_InvalidWithoutErrorHasHint(t *testing.T) {
-	err := parseResultError(ParseResult{status: StatusInvalid, Input: "??"}, KindDate)
+	err := parseResultError(&ParseResult{status: StatusInvalid, Input: "??"}, KindDate)
 	if err == nil {
 		t.Fatal("parseResultError() error = nil, want error")
 	}
@@ -459,7 +459,7 @@ func TestParseResultError_DuplicateCauseDoesNotDependOnWarnings(t *testing.T) {
 	for i := range r.Candidates {
 		r.Candidates[i].Warnings = nil
 	}
-	err := parseResultError(r, KindDateTime)
+	err := parseResultError(&r, KindDateTime)
 	if !errors.Is(err, ErrDuplicateTime) {
 		t.Fatalf("parseResultError() error = %v, want ErrDuplicateTime", err)
 	}

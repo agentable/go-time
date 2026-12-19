@@ -1,6 +1,7 @@
 package gotime
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -482,5 +483,122 @@ func TestParseDateTimeComponentErrors(t *testing.T) {
 	_, err := ParseInstant("2026-02-30T12:00:00Z")
 	if _, ok := errors.AsType[*time.ParseError](err); !ok {
 		t.Errorf("missing stdlib cause: %v", err)
+	}
+}
+
+func TestParseOffsetSecondsStrict(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []string{"+09:00extra", "+09X00", "+-1:00", "+08:-5", "+09", "+24:00", "+09:60", ""} {
+		if _, err := parseOffsetSeconds(bad); err == nil {
+			t.Errorf("parseOffsetSeconds(%q) = nil, want error", bad)
+		}
+	}
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{"+00:00", 0}, {"-00:00", 0}, {"+09:30", 9*3600 + 30*60}, {"-23:59", -(23*3600 + 59*60)},
+	} {
+		got, err := parseOffsetSeconds(tc.in)
+		if err != nil || got != tc.want {
+			t.Errorf("parseOffsetSeconds(%q) = %d, %v; want %d, nil", tc.in, got, err, tc.want)
+		}
+	}
+}
+
+func TestParseDateTimeNonexistentPreservesFullClock(t *testing.T) {
+	t.Parallel()
+	ny := MustLoadZone("America/New_York")
+	_, err := ParseDateTime("2026-03-08T02:30:45.123", WithZone(ny))
+	if !errors.Is(err, ErrNonexistentTime) {
+		t.Fatalf("error = %v, want ErrNonexistentTime", err)
+	}
+	te, ok := errors.AsType[*TimeError](err)
+	if !ok {
+		t.Fatalf("error = %T, want *TimeError", err)
+	}
+	if !strings.Contains(te.Message, "2026-03-08T02:30:45.123") || !strings.Contains(te.Message, "America/New_York") {
+		t.Errorf("Message = %q, want full date/time 2026-03-08T02:30:45.123 and zone America/New_York", te.Message)
+	}
+}
+
+func TestParseMetadataZoneAndReferenceInvariants(t *testing.T) {
+	t.Parallel()
+	tokyo := MustLoadZone("Asia/Tokyo")
+	ref := UnixMillis(1_774_612_800_000)
+
+	// WithZone(Zone{}) applies UTC and records normalized UTC in ParseResult.Zone and JSON.
+	rZero := Parse("2026-03-27T13:00:00", WithZone(Zone{}))
+	if !rZero.Zone.Equal(UTC) || rZero.Zone.IsZero() {
+		t.Errorf("WithZone(Zone{}) r.Zone = %#v, want normalized UTC", rZero.Zone)
+	}
+	raw, err := json.Marshal(rZero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"zone":"UTC"`) {
+		t.Errorf("WithZone(Zone{}) JSON = %s, want \"zone\":\"UTC\"", raw)
+	}
+
+	// Zone-free kinds and explicit-offset intervals must NOT leak cfg.zone.
+	for _, input := range []string{
+		"2026-03-27",
+		"15:00",
+		"PT1H",
+		"P1D",
+		"2026-03-27T00:00:00Z/2026-03-28T00:00:00Z",
+	} {
+		r := Parse(input, WithZone(tokyo))
+		if !r.Zone.IsZero() {
+			t.Errorf("Parse(%q, WithZone(Tokyo)).Zone = %v, want zero Zone", input, r.Zone)
+		}
+	}
+
+	// Mixed interval where one endpoint uses WithZone retains applied zone.
+	rMixed := Parse("2026-03-27T00:00:00/2026-03-28T00:00:00Z", WithZone(tokyo))
+	if !rMixed.Zone.Equal(tokyo) {
+		t.Errorf("mixed interval Zone = %v, want Asia/Tokyo", rMixed.Zone)
+	}
+
+	// Ambiguous slash date has zero Zone and preserves Reference on both parent and candidates.
+	rSlash := Parse("04/05/2026", WithZone(tokyo), WithReference(ref))
+	if rSlash.Status() != StatusAmbiguous {
+		t.Fatalf("slash status = %s, want ambiguous", rSlash.Status())
+	}
+	if !rSlash.Zone.IsZero() {
+		t.Errorf("slash parent Zone = %v, want zero", rSlash.Zone)
+	}
+	if !rSlash.Reference.Equal(ref) {
+		t.Errorf("slash parent Reference = %v, want %v", rSlash.Reference, ref)
+	}
+}
+
+func TestParseFormalDispatchAndParity(t *testing.T) {
+	t.Parallel()
+	// Plain words/strings must not be hijacked by P-prefix or /-contains into ErrInvalidFormat.
+	for _, input := range []string{"Paris", "PM", "N/A", "foo/bar", "2026/03/27"} {
+		r := Parse(input)
+		if !errors.Is(r.Error, ErrUnparseable) {
+			t.Errorf("Parse(%q) error = %v, want ErrUnparseable", input, r.Error)
+		}
+	}
+	// Genuine malformed duration/interval shapes remain ErrInvalidFormat.
+	for _, input := range []string{"P", "-P", "PT", "PTbad", "not-a-date/PT1H"} {
+		r := Parse(input)
+		if !errors.Is(r.Error, ErrInvalidFormat) {
+			t.Errorf("Parse(%q) error = %v, want ErrInvalidFormat", input, r.Error)
+		}
+	}
+	// Extended vs compact invalid date+offset must both report ErrInvalidDate.
+	for _, input := range []string{"2026-02-30T13:00:00+99:99", "20260230T130000+9999"} {
+		r := Parse(input)
+		if !errors.Is(r.Error, ErrInvalidDate) {
+			t.Errorf("Parse(%q) error = %v, want ErrInvalidDate", input, r.Error)
+		}
+	}
+	// RFC 3339 §5.6 lowercase t/z accepted in formal Parse.
+	inst, err := ParseInstant("2026-03-27t13:00:00z")
+	if err != nil || inst.String() != "2026-03-27T13:00:00Z" {
+		t.Errorf("ParseInstant(lowercase t/z) = %v, %v", inst, err)
 	}
 }

@@ -7,12 +7,6 @@ import (
 	"encoding/json/v2"
 )
 
-// daysInMonth returns the number of days in the given month of the given year.
-func daysInMonth(year int, month time.Month) int {
-	// time.Date normalizes day=0 to the last day of the previous month.
-	return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
-}
-
 // DateTime is a date and time in a specific timezone.
 // It is the "human-readable" view of a moment.
 type DateTime struct {
@@ -38,7 +32,7 @@ func NewDateTime(d Date, t Time, z Zone) (DateTime, error) {
 			"construct Time with NewTime or NewTimeNanos before combining it into a DateTime",
 		)
 	}
-	return NewLocalDateTime(d, t).Resolve(z).Only()
+	return NewLocalDateTime(d, t).resolveValidated(z).Only()
 }
 
 // DateTimeFromTime creates a DateTime from a stdlib time.Time and a Zone.
@@ -83,7 +77,11 @@ func (dt DateTime) In(z Zone) (DateTime, error) {
 // To move back, pass a negative Duration: dt.Add(-30 * gotime.Minute).
 // It returns ErrOverflow when the result leaves the supported civil year domain.
 func (dt DateTime) Add(d Duration) (DateTime, error) {
-	return DateTimeFromTime(dt.t.Add(d.Std()), dt.zone)
+	next, err := dt.Instant().Add(d)
+	if err != nil {
+		return DateTime{}, err
+	}
+	return next.In(dt.zone)
 }
 
 // AddPeriod advances dt by p using calendar arithmetic and resolves the target
@@ -116,7 +114,7 @@ func (dt DateTime) Equal(other DateTime) bool { return dt.t.Equal(other.t) }
 func (dt DateTime) Compare(other DateTime) int { return dt.t.Compare(other.t) }
 
 // IsZero reports whether dt is the zero value.
-func (dt DateTime) IsZero() bool { return dt.t.IsZero() }
+func (dt DateTime) IsZero() bool { return dt.t.IsZero() && dt.zone.IsZero() }
 
 // String returns the RFC3339Nano string with zone offset.
 func (dt DateTime) String() string {
@@ -126,17 +124,9 @@ func (dt DateTime) String() string {
 // MarshalJSON encodes dt as {"instant":"<RFC3339Nano UTC>","zone":"<IANA id>"}.
 func (dt DateTime) MarshalJSON() ([]byte, error) {
 	z := normalizeZone(dt.zone)
-	if err := z.checkJSON(); err != nil {
+	zoneID, err := z.wireID()
+	if err != nil {
 		return nil, err
-	}
-	zoneID := z.ID()
-	if isFixedOffsetID(zoneID) {
-		return nil, newTimeError(
-			ErrInvalidZone,
-			"fixed UTC offsets are not IANA zones",
-			zoneID,
-			"represent numeric offsets as instant syntax, not as DateTime zone identity",
-		)
 	}
 	projected, err := DateTimeFromTime(dt.t, z)
 	if err != nil {

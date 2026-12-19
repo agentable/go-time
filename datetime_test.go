@@ -1,6 +1,7 @@
 package gotime
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"strings"
 	"testing"
@@ -336,6 +337,36 @@ func TestDateTime_IsZero(t *testing.T) {
 	}
 	if makeDateTime(2026, time.March, 27, 13, 0, 0, testZoneTokyo).IsZero() {
 		t.Error("non-zero DateTime should not be zero")
+	}
+	for _, z := range []Zone{UTC, testZoneTokyo} {
+		zoned, err := (Instant{}).In(z)
+		if err != nil {
+			t.Fatalf("Instant{}.In(%s): %v", z, err)
+		}
+		if zoned.IsZero() {
+			t.Errorf("Instant{}.In(%s).IsZero() = true, want false", z)
+		}
+	}
+	type envelope struct {
+		At DateTime `json:"at,omitzero"`
+	}
+	zeroBytes, err := json.Marshal(envelope{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(zeroBytes) != `{}` {
+		t.Errorf("omitzero DateTime{} = %s, want {}", zeroBytes)
+	}
+	tokyoZero, err := (Instant{}).In(testZoneTokyo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zonedBytes, err := json.Marshal(envelope{At: tokyoZero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(zonedBytes), `"Asia/Tokyo"`) {
+		t.Errorf("omitzero Instant{}.In(Tokyo) = %s, want zone preserved", zonedBytes)
 	}
 }
 

@@ -459,7 +459,9 @@ func TestLoadZoneFromTZDataRejectsInvalidInput(t *testing.T) {
 		data []byte
 	}{
 		{"", valid}, {" \t", valid}, {"UTC", valid}, {"Local", valid},
-		{"+08:00", valid}, {"Test\nZone", valid}, {"Test\x00Zone", valid}, {"\xff", valid},
+		{"Z", valid}, {"+08", valid}, {"-5", valid}, {"+0800", valid}, {"+08:00", valid},
+		{"+08:00:00", valid}, {"UTC+8", valid}, {"UTC-05:00", valid},
+		{"Test\nZone", valid}, {"Test\x00Zone", valid}, {"\xff", valid},
 		{"Test/Zone", nil}, {"Test/Zone", []byte("invalid")},
 		{"Test/Zone", append(append([]byte(nil), valid...), make([]byte, 10<<20)...)},
 	} {
@@ -467,6 +469,12 @@ func TestLoadZoneFromTZDataRejectsInvalidInput(t *testing.T) {
 		var detail *TimeError
 		if !z.IsZero() || !errors.Is(err, ErrInvalidZone) || !errors.As(err, &detail) || detail.Hint == "" {
 			t.Errorf("LoadZoneFromTZData(%q, %d bytes) = %v, %v", test.name, len(test.data), z, err)
+		}
+	}
+	for _, allowed := range []string{"+08/Custom", "+08:00-Office", "Office-East", "+08x00"} {
+		z, err := LoadZoneFromTZData(allowed, valid)
+		if err != nil || z.ID() != allowed {
+			t.Errorf("LoadZoneFromTZData(%q) = %v, %v, want valid custom zone", allowed, z, err)
 		}
 	}
 }
