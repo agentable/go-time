@@ -4,15 +4,15 @@ import (
 	"cmp"
 	"fmt"
 	"time"
-
-	"encoding/json/v2"
 )
 
-// Date is a calendar date without time or timezone information.
+// Date is a valid Gregorian calendar date (years 0000..9999) without time or
+// timezone information. The zero value represents 0001-01-01, matching
+// [Instant], [DateTime], and Go's [time.Time].
 type Date struct {
-	year  int
-	month time.Month
-	day   int
+	yearOff  int16 // year - 1 (0 => year 0001, -1 => year 0000, 9998 => year 9999)
+	monthOff uint8 // month - 1 (0..11 => Jan..Dec)
+	dayOff   uint8 // day - 1 (0..30 => 1..31)
 }
 
 // NewDate creates a Date from year, month, and day components.
@@ -29,43 +29,47 @@ func NewDate(year int, month time.Month, day int) (Date, error) {
 }
 
 func dateFromComponents(year int, month time.Month, day int) Date {
-	return Date{year: year, month: month, day: day}
+	return Date{
+		yearOff:  int16(year - 1),  //nolint:gosec // Callers validate year in 0..9999.
+		monthOff: uint8(month - 1), //nolint:gosec // Callers validate month in 1..12.
+		dayOff:   uint8(day - 1),   //nolint:gosec // Callers validate day in 1..31.
+	}
 }
 
-// DateFromTime extracts the date from a time.Time using its location.
+// DateFromStd extracts the date from a time.Time using its location.
 // It returns ErrOverflow when the projected year is outside 0000..9999.
-func DateFromTime(t time.Time) (Date, error) {
-	d := dateFromTimeTrusted(t)
-	if d.year < 0 || d.year > 9999 {
+func DateFromStd(t time.Time) (Date, error) {
+	y, m, d := t.Date()
+	if y < 0 || y > 9999 {
 		return Date{}, newTimeError(
 			ErrOverflow,
 			"date year is outside the supported civil domain",
-			fmt.Sprintf("year=%d", d.year),
+			fmt.Sprintf("year=%d", y),
 			"use a time whose projected year is between 0000 and 9999",
 		)
 	}
-	return d, nil
+	return dateFromComponents(y, m, d), nil
 }
 
 func dateFromTimeTrusted(t time.Time) Date {
 	return dateFromComponents(t.Date())
 }
 
-// Year returns the year component.
-func (d Date) Year() int { return d.year }
+// Year returns the year component (0..9999).
+func (d Date) Year() int { return int(d.yearOff) + 1 }
 
-// Month returns the month component.
-func (d Date) Month() time.Month { return d.month }
+// Month returns the month component (January..December).
+func (d Date) Month() time.Month { return time.Month(d.monthOff) + 1 }
 
-// Day returns the day component.
-func (d Date) Day() int { return d.day }
+// Day returns the day of the month (1..31).
+func (d Date) Day() int { return int(d.dayOff) + 1 }
 
-// IsZero reports whether d is the zero value.
-func (d Date) IsZero() bool { return d.year == 0 && d.month == 0 && d.day == 0 }
+// IsZero reports whether d is the zero value (0001-01-01).
+func (d Date) IsZero() bool { return d.yearOff == 0 && d.monthOff == 0 && d.dayOff == 0 }
 
 // Equal reports whether d and other represent the same calendar date.
 func (d Date) Equal(other Date) bool {
-	return d.year == other.year && d.month == other.month && d.day == other.day
+	return d == other
 }
 
 // Before reports whether d is before other.
@@ -77,20 +81,11 @@ func (d Date) After(other Date) bool { return d.Compare(other) > 0 }
 // Add returns a new Date advanced by p (calendar arithmetic).
 // Month/year arithmetic applies end-of-month clamping. To move back, pass a
 // negative Period literal or handle the error returned by Period.Negate.
-// Add returns ErrInvalidDate for an invalid receiver and ErrOverflow when the
-// result would leave the supported civil year domain.
+// Add returns ErrOverflow when the result would leave the supported 0000..9999
+// civil year domain.
 func (d Date) Add(p Period) (Date, error) {
-	if msg := validateDateComponents(d.year, int(d.month), d.day); msg != "" {
-		return Date{}, newTimeError(
-			ErrInvalidDate,
-			msg,
-			d.String(),
-			"construct Date with NewDate before applying calendar arithmetic",
-		)
-	}
-
-	monthIndex := int64(d.month) - 1 + int64(p.Months)
-	year := int64(d.year) + int64(p.Years) + monthIndex/12
+	monthIndex := int64(d.monthOff) + int64(p.Months)
+	year := int64(d.Year()) + int64(p.Years) + monthIndex/12
 	monthIndex %= 12
 	if monthIndex < 0 {
 		monthIndex += 12
@@ -98,7 +93,7 @@ func (d Date) Add(p Period) (Date, error) {
 	}
 
 	month := time.Month(monthIndex + 1)
-	day := min(d.day, daysInMonth(year, month))
+	day := min(d.Day(), daysInMonth(year, month))
 	serial := daysFromCivil(year, month, day) + int64(p.Days)
 	if serial < minCivilDay || serial > maxCivilDay {
 		return dateAddOverflow(d, p)
@@ -116,25 +111,8 @@ func dateAddOverflow(d Date, p Period) (Date, error) {
 }
 
 // DaysUntil returns the signed number of calendar days from d to other.
-// It returns ErrInvalidDate if either endpoint is invalid.
-func (d Date) DaysUntil(other Date) (int, error) {
-	if msg := validateDateComponents(d.year, int(d.month), d.day); msg != "" {
-		return 0, newTimeError(
-			ErrInvalidDate,
-			msg,
-			d.String(),
-			"construct the start Date with NewDate before calculating a day difference",
-		)
-	}
-	if msg := validateDateComponents(other.year, int(other.month), other.day); msg != "" {
-		return 0, newTimeError(
-			ErrInvalidDate,
-			msg,
-			other.String(),
-			"construct the end Date with NewDate before calculating a day difference",
-		)
-	}
-	return other.dayNumber() - d.dayNumber(), nil
+func (d Date) DaysUntil(other Date) int {
+	return other.dayNumber() - d.dayNumber()
 }
 
 const (
@@ -143,7 +121,7 @@ const (
 )
 
 func (d Date) dayNumber() int {
-	return int(daysFromCivil(int64(d.year), d.month, d.day))
+	return int(daysFromCivil(int64(d.Year()), d.Month(), d.Day()))
 }
 
 func daysFromCivil(year int64, m time.Month, day int) int64 {
@@ -193,7 +171,13 @@ func isLeapYear(year int64) bool {
 	return year%4 == 0 && (year%100 != 0 || year%400 == 0)
 }
 
-var monthLengths = [13]int{0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+var (
+	monthLengths    = [13]int{0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+	daysBeforeMonth = [2][13]int{
+		{0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334},
+		{0, 0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335},
+	}
+)
 
 func daysInMonth(year int64, month time.Month) int {
 	if month == time.February && isLeapYear(year) {
@@ -208,83 +192,69 @@ func daysInMonth(year int64, month time.Month) int {
 // Compare returns -1 if d is before other, 0 if equal, 1 if d is after other.
 func (d Date) Compare(other Date) int {
 	return cmp.Or(
-		cmp.Compare(d.year, other.year),
-		cmp.Compare(d.month, other.month),
-		cmp.Compare(d.day, other.day),
+		cmp.Compare(d.yearOff, other.yearOff),
+		cmp.Compare(d.monthOff, other.monthOff),
+		cmp.Compare(d.dayOff, other.dayOff),
 	)
 }
 
-// toTime returns the Date as a time.Time at midnight UTC.
-func (d Date) toTime() time.Time {
-	return time.Date(d.year, d.month, d.day, 0, 0, 0, 0, time.UTC)
-}
-
 // Weekday returns the day of the week (Sunday = 0 through Saturday = 6).
-// It returns ErrInvalidDate when d is not a valid complete calendar date.
-func (d Date) Weekday() (time.Weekday, error) {
-	if err := d.calendarQueryError(); err != nil {
-		return time.Weekday(0), err
-	}
-	return d.toTime().Weekday(), nil
+func (d Date) Weekday() time.Weekday {
+	// daysFromCivil(0, Jan, 1) == -60 (Saturday = 6). Adding 66 keeps the
+	// dividend non-negative for all civil years 0000..9999 and maps -60 -> 6.
+	return time.Weekday((daysFromCivil(int64(d.Year()), d.Month(), d.Day()) + 66) % 7)
 }
 
-// ISOWeek returns the ISO 8601 year and week number.
-// It returns ErrInvalidDate when d is not a valid complete calendar date.
-func (d Date) ISOWeek() (year, week int, err error) {
-	if err := d.calendarQueryError(); err != nil {
-		return 0, 0, err
+// YearDay returns the day of the year (1..366).
+func (d Date) YearDay() int {
+	leap := 0
+	if isLeapYear(int64(d.Year())) {
+		leap = 1
 	}
-	year, week = d.toTime().ISOWeek()
-	return year, week, nil
+	return daysBeforeMonth[leap][d.Month()] + d.Day()
 }
 
-// YearDay returns the day of the year (1–366).
-// It returns ErrInvalidDate when d is not a valid complete calendar date.
-func (d Date) YearDay() (int, error) {
-	if err := d.calendarQueryError(); err != nil {
-		return 0, err
+// ISOWeek returns the ISO 8601 year and week number (1..53).
+func (d Date) ISOWeek() (year, week int) {
+	y := d.Year()
+	wd := d.Weekday()
+	isoWD := (int(wd)+6)%7 + 1 // Monday=1 .. Sunday=7
+	w := (d.YearDay() + 10 - isoWD) / 7
+	switch {
+	case w < 1:
+		return y - 1, isoWeeksInYear(y - 1)
+	case w > isoWeeksInYear(y):
+		return y + 1, 1
+	default:
+		return y, w
 	}
-	return d.toTime().YearDay(), nil
+}
+
+func isoWeeksInYear(year int) int {
+	// A Gregorian year has 53 ISO weeks iff Jan 1 is Thursday, or it is a leap
+	// year and Jan 1 is Wednesday.
+	jan1WD := (daysFromCivil(int64(year), time.January, 1) + 66) % 7
+	if jan1WD < 0 {
+		jan1WD += 7
+	}
+	if jan1WD == int64(time.Thursday) || (jan1WD == int64(time.Wednesday) && isLeapYear(int64(year))) {
+		return 53
+	}
+	return 52
 }
 
 // DaysInMonth returns the number of days in the date's month.
-// It returns ErrInvalidDate when the year or month is invalid. The day is not
-// validated because it does not affect the result.
-func (d Date) DaysInMonth() (int, error) {
-	if msg := validateDateYearMonth(d.year, int(d.month)); msg != "" {
-		return 0, newTimeError(
-			ErrInvalidDate,
-			msg,
-			d.String(),
-			"use a year from 0000 through 9999 and a month from January through December",
-		)
-	}
-	return daysInMonth(int64(d.year), d.month), nil
-}
-
-func (d Date) calendarQueryError() error {
-	if msg := validateDateComponents(d.year, int(d.month), d.day); msg != "" {
-		return newTimeError(
-			ErrInvalidDate,
-			msg,
-			d.String(),
-			"construct Date with NewDate before querying calendar-derived values",
-		)
-	}
-	return nil
+func (d Date) DaysInMonth() int {
+	return daysInMonth(int64(d.Year()), d.Month())
 }
 
 // IsLeapYear reports whether the date's year is a leap year.
-// It is a year-only query and does not validate the month or day.
 func (d Date) IsLeapYear() bool {
-	return isLeapYear(int64(d.year))
+	return isLeapYear(int64(d.Year()))
 }
 
 // String returns the ISO 8601 date string "YYYY-MM-DD".
 func (d Date) String() string {
-	if d.year < 0 || d.year > 9999 || d.month < 0 || d.month > 99 || d.day < 0 || d.day > 99 {
-		return fmt.Sprintf("%04d-%02d-%02d", d.year, int(d.month), d.day)
-	}
 	var buf [10]byte
 	return string(appendDate(buf[:0], d))
 }
@@ -292,9 +262,9 @@ func (d Date) String() string {
 const asciiDigits = "0123456789"
 
 func appendDate(dst []byte, d Date) []byte {
-	y := d.year
-	m := int(d.month)
-	day := d.day
+	y := d.Year()
+	m := int(d.Month())
+	day := d.Day()
 	return append(dst,
 		asciiDigits[y/1000],
 		asciiDigits[(y/100)%10],
@@ -309,37 +279,24 @@ func appendDate(dst []byte, d Date) []byte {
 	)
 }
 
-// MarshalJSON encodes the date as a JSON string.
-func (d Date) MarshalJSON() ([]byte, error) {
-	if msg := validateDateComponents(d.year, int(d.month), d.day); msg != "" {
-		return nil, newTimeError(
-			ErrInvalidDate,
-			msg,
-			d.String(),
-			"marshal a Date constructed with NewDate",
-		)
-	}
-	return json.Marshal(d.String())
+// AppendText appends the canonical ISO 8601 date "YYYY-MM-DD" to b.
+func (d Date) AppendText(b []byte) ([]byte, error) {
+	return appendDate(b, d), nil
 }
 
-// UnmarshalJSON decodes the date from a JSON string
-// and replaces d. Callers must not read or write the same receiver concurrently.
-func (d *Date) UnmarshalJSON(b []byte) error {
-	value, err := unmarshalJSONString(b, "date")
+// MarshalText encodes d as "YYYY-MM-DD".
+func (d Date) MarshalText() ([]byte, error) {
+	return d.AppendText(make([]byte, 0, 10))
+}
+
+// UnmarshalText decodes d from "YYYY-MM-DD" and replaces d only after validation
+// succeeds. Callers must not read or write the same receiver concurrently.
+func (d *Date) UnmarshalText(text []byte) error {
+	parsed, err := parseWireDate(string(text))
 	if err != nil {
-		return err
+		return attachTextInput(err, text)
 	}
-	t, err := time.Parse("2006-01-02", value)
-	if err != nil {
-		return newTimeErrorWithCause(
-			ErrInvalidDate,
-			err,
-			"date value is not a valid calendar date",
-			value,
-			"use a real calendar date such as 2026-03-27",
-		)
-	}
-	*d = dateFromTimeTrusted(t)
+	*d = parsed
 	return nil
 }
 

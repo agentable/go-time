@@ -5,19 +5,7 @@ import (
 	"math"
 	"testing"
 	"time"
-
-	"github.com/google/go-cmp/cmp"
 )
-
-func TestNewPeriod(t *testing.T) {
-	t.Parallel()
-
-	got := NewPeriod(1, -2, 3)
-	want := Period{Years: 1, Months: -2, Days: 3}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("NewPeriod() mismatch (-want +got):\n%s", diff)
-	}
-}
 
 func TestPeriod_ConstructorsUseInt32(t *testing.T) {
 	t.Parallel()
@@ -35,8 +23,8 @@ func TestPeriod_ConstructorsUseInt32(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			if diff := cmp.Diff(tc.want, tc.got); diff != "" {
-				t.Errorf("Period constructor mismatch (-want +got):\n%s", diff)
+			if tc.got != tc.want {
+				t.Errorf("Period constructor = %+v, want %+v", tc.got, tc.want)
 			}
 		})
 	}
@@ -61,8 +49,8 @@ func TestPeriod_ComponentArithmetic(t *testing.T) {
 		t.Fatalf("Sub() error = %v", err)
 	}
 	want := Period{Years: 5, Months: -7, Days: 9}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("Sub() mismatch (-want +got):\n%s", diff)
+	if got != want {
+		t.Fatalf("Sub() = %+v, want %+v", got, want)
 	}
 }
 
@@ -74,8 +62,8 @@ func TestPeriod_Add(t *testing.T) {
 		t.Fatalf("Add() error = %v", err)
 	}
 	want := Period{Years: -3, Months: 3, Days: -3}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("Add() mismatch (-want +got):\n%s", diff)
+	if got != want {
+		t.Fatalf("Add() = %+v, want %+v", got, want)
 	}
 }
 
@@ -87,8 +75,8 @@ func TestPeriod_Negate(t *testing.T) {
 		t.Fatalf("Negate() error = %v", err)
 	}
 	want := Period{Years: -1, Months: 2, Days: -3}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("Negate() mismatch (-want +got):\n%s", diff)
+	if got != want {
+		t.Fatalf("Negate() = %+v, want %+v", got, want)
 	}
 }
 
@@ -155,8 +143,8 @@ func TestPeriod_Abs(t *testing.T) {
 		t.Fatalf("Abs() error = %v", err)
 	}
 	want := Period{Years: 1, Months: 2, Days: 3}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Fatalf("Abs() mismatch (-want +got):\n%s", diff)
+	if got != want {
+		t.Fatalf("Abs() = %+v, want %+v", got, want)
 	}
 }
 
@@ -221,8 +209,8 @@ func TestPeriod_String(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParsePeriod(String()) error = %v", err)
 			}
-			if diff := cmp.Diff(tc.p, parsed); diff != "" {
-				t.Errorf("ParsePeriod(String()) mismatch (-want +got):\n%s", diff)
+			if parsed != tc.p {
+				t.Errorf("ParsePeriod(String()) = %+v, want %+v", parsed, tc.p)
 			}
 			if previous, ok := seen[got]; ok {
 				t.Fatalf("String() collision for %#v and %#v: %q", previous, tc.p, got)

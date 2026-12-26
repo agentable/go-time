@@ -1,17 +1,11 @@
 package gotime
 
 import (
-	"errors"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
-
-	"encoding/json/v2"
 )
-
-// errInvalidPeriodText is returned when period text cannot be parsed.
-var errInvalidPeriodText = errors.New("invalid period text")
 
 // Period represents a calendar offset in years, months, and days.
 // It is the calendar-aware counterpart to Duration: Period operations
@@ -31,11 +25,6 @@ type Period struct {
 	Months int32
 	// Days is the calendar-day offset.
 	Days int32
-}
-
-// NewPeriod creates a Period from calendar year, month, and day components.
-func NewPeriod(years, months, days int32) Period {
-	return Period{Years: years, Months: months, Days: days}
 }
 
 // Years returns Period{Years: n}. Sugar for the struct literal.
@@ -122,54 +111,84 @@ func (p Period) String() string {
 	if p.IsZero() {
 		return "P0D"
 	}
+	var buf [40]byte
+	return string(appendPeriod(buf[:0], p))
+}
+
+func appendPeriod(dst []byte, p Period) []byte {
+	if p.IsZero() {
+		return append(dst, "P0D"...)
+	}
 	neg := p.Years < 0 || p.Months < 0 || p.Days < 0
 	mixed := neg && (p.Years > 0 || p.Months > 0 || p.Days > 0)
-
-	var b strings.Builder
 	if neg && !mixed {
-		b.WriteByte('-')
+		dst = append(dst, '-')
 	}
-	b.WriteByte('P')
+	dst = append(dst, 'P')
 	if mixed {
-		// Mixed signs: render each component with its own sign.
-		writeSigned(&b, p.Years, 'Y')
-		writeSigned(&b, p.Months, 'M')
-		writeSigned(&b, p.Days, 'D')
-		return b.String()
+		dst = appendSignedPeriodComponent(dst, p.Years, 'Y')
+		dst = appendSignedPeriodComponent(dst, p.Months, 'M')
+		return appendSignedPeriodComponent(dst, p.Days, 'D')
 	}
 	if p.Years != 0 {
-		fmt.Fprintf(&b, "%dY", int64Magnitude(p.Years))
+		dst = strconv.AppendInt(dst, int64Magnitude(p.Years), 10)
+		dst = append(dst, 'Y')
 	}
 	if p.Months != 0 {
-		fmt.Fprintf(&b, "%dM", int64Magnitude(p.Months))
+		dst = strconv.AppendInt(dst, int64Magnitude(p.Months), 10)
+		dst = append(dst, 'M')
 	}
 	if p.Days != 0 {
-		fmt.Fprintf(&b, "%dD", int64Magnitude(p.Days))
+		dst = strconv.AppendInt(dst, int64Magnitude(p.Days), 10)
+		dst = append(dst, 'D')
 	}
-	return b.String()
+	return dst
 }
 
-// MarshalJSON encodes the period as a JSON string.
-// The period text is the single source of truth; callers that need
-// structured slots can read p.Years / p.Months / p.Days directly.
-func (p Period) MarshalJSON() ([]byte, error) {
-	return json.Marshal(p.String())
+func appendSignedPeriodComponent(dst []byte, n int32, suffix byte) []byte {
+	if n == 0 {
+		return dst
+	}
+	if n > 0 {
+		dst = append(dst, '+')
+	}
+	dst = strconv.AppendInt(dst, int64(n), 10)
+	return append(dst, suffix)
 }
 
-// UnmarshalJSON decodes the period from a JSON string
-// and replaces p. Callers must not read or write the same receiver concurrently.
-func (p *Period) UnmarshalJSON(b []byte) error {
-	value, err := unmarshalJSONString(b, "period")
-	if err != nil {
-		return err
+// AppendText appends the canonical period text to b.
+func (p Period) AppendText(b []byte) ([]byte, error) {
+	return appendPeriod(b, p), nil
+}
+
+// MarshalText encodes p as canonical period text.
+func (p Period) MarshalText() ([]byte, error) {
+	return p.AppendText(make([]byte, 0, 40))
+}
+
+// UnmarshalText decodes p from wire period text and replaces p only after
+// validation succeeds. Callers must not read or write the same receiver concurrently.
+func (p *Period) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return emptyTextError("period")
 	}
-	parsed, err := parsePeriodText(value)
+	s := string(text)
+	span, ok := scanISO8601Span(s, isoSpanWirePeriod)
+	if !ok {
+		return newTimeError(
+			ErrInvalidPeriod,
+			"period value is not valid period text",
+			s,
+			"use period text such as P1Y2M3D or P+1Y-2M+3D",
+		)
+	}
+	parsed, _, err := accumulatePeriodComponents(span.neg, span.y, span.mo, span.w, span.d)
 	if err != nil {
 		return newTimeErrorWithCause(
 			ErrInvalidPeriod,
 			err,
 			"period value is not valid period text",
-			value,
+			s,
 			"use period text such as P1Y2M3D or P+1Y-2M+3D",
 		)
 	}
@@ -177,99 +196,27 @@ func (p *Period) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// scanWirePeriod scans (-?)P([+-]?\d+Y)?([+-]?\d+M)?([+-]?\d+W)?([+-]?\d+D)? without regexes.
-func scanWirePeriod(s string) (neg bool, y, mo, w, d string, ok bool) {
-	if rest, cut := strings.CutPrefix(s, "-"); cut {
-		neg = true
-		s = rest
-	}
-	s, ok = strings.CutPrefix(s, "P")
-	if !ok || s == "" {
-		return false, "", "", "", "", false
-	}
-	units := [4]byte{'Y', 'M', 'W', 'D'}
-	dests := [4]*string{&y, &mo, &w, &d}
-	unitIdx := 0
-	i := 0
-	for i < len(s) {
-		start := i
-		if s[i] == '+' || s[i] == '-' {
-			i++
-		}
-		digStart := i
-		for i < len(s) && isASCIIDigit(s[i]) {
-			i++
-		}
-		if i == digStart || i >= len(s) {
-			return false, "", "", "", "", false
-		}
-		tag := s[i]
-		matched := false
-		for unitIdx < len(units) {
-			if units[unitIdx] == tag {
-				*dests[unitIdx] = s[start:i]
-				unitIdx++
-				matched = true
-				break
-			}
-			unitIdx++
-		}
-		if !matched {
-			return false, "", "", "", "", false
-		}
-		i++
-	}
-	if y == "" && mo == "" && w == "" && d == "" {
-		return false, "", "", "", "", false
-	}
-	return neg, y, mo, w, d, true
-}
-
-// parsePeriodText parses wire period text with integer calendar components.
-func parsePeriodText(s string) (Period, error) {
-	neg, y, mo, w, d, ok := scanWirePeriod(s)
-	if !ok {
-		return Period{}, fmt.Errorf("period %q: %w", s, errInvalidPeriodText)
-	}
-	p, _, err := accumulatePeriodComponents(neg, y, mo, w, d)
-	if err != nil {
-		if errors.Is(err, ErrOverflow) {
-			return Period{}, fmt.Errorf("period %q: %w: %w", s, errInvalidPeriodText, ErrOverflow)
-		}
-		return Period{}, fmt.Errorf("period %q: %w", s, errInvalidPeriodText)
-	}
-	return p, nil
-}
-
 // accumulatePeriodComponents is the single owner for Period component sign,
-// integer, and int32-range validation across ParsePeriod and Period.UnmarshalJSON.
+// integer, and int32-range validation across ParsePeriod and Period.UnmarshalText.
 func accumulatePeriodComponents(neg bool, yRaw, mRaw, wRaw, dRaw string) (Period, string, error) {
-	raws := [4]string{yRaw, mRaw, wRaw, dRaw}
-	if neg && hasSignedPeriodComponent(raws[:]) {
-		return Period{}, "", fmt.Errorf("period combines a leading sign with component signs: %w", ErrInvalidPeriod)
+	if neg && (hasLeadingSign(yRaw) || hasLeadingSign(mRaw) || hasLeadingSign(wRaw) || hasLeadingSign(dRaw)) {
+		return Period{}, "", ErrInvalidPeriod
 	}
-	var years, months, weeks, days int64
-	for _, component := range [...]struct {
-		raw    string
-		name   string
-		target *int64
-	}{
-		{yRaw, "year", &years},
-		{mRaw, "month", &months},
-		{wRaw, "week", &weeks},
-		{dRaw, "day", &days},
-	} {
-		if component.raw == "" {
-			continue
-		}
-		n, ok := parsePeriodWireMagnitude(component.raw)
-		if !ok {
-			if strings.ContainsAny(component.raw, ".,") {
-				return Period{}, component.name, ErrInvalidPeriod
-			}
-			return Period{}, component.name, ErrOverflow
-		}
-		*component.target = n
+	years, err := parsePeriodComponent(yRaw)
+	if err != nil {
+		return Period{}, "year", err
+	}
+	months, err := parsePeriodComponent(mRaw)
+	if err != nil {
+		return Period{}, "month", err
+	}
+	weeks, err := parsePeriodComponent(wRaw)
+	if err != nil {
+		return Period{}, "week", err
+	}
+	days, err := parsePeriodComponent(dRaw)
+	if err != nil {
+		return Period{}, "day", err
 	}
 
 	totalDays := weeks*7 + days
@@ -290,27 +237,22 @@ func accumulatePeriodComponents(neg bool, yRaw, mRaw, wRaw, dRaw string) (Period
 	return p, "", nil
 }
 
-func hasSignedPeriodComponent(components []string) bool {
-	for _, component := range components {
-		if strings.HasPrefix(component, "+") || strings.HasPrefix(component, "-") {
-			return true
-		}
-	}
-	return false
+func hasLeadingSign(s string) bool {
+	return s != "" && (s[0] == '+' || s[0] == '-')
 }
 
-func parsePeriodWireMagnitude(s string) (int64, bool) {
-	if s == "" {
-		return 0, true
+func parsePeriodComponent(raw string) (int64, error) {
+	if raw == "" {
+		return 0, nil
 	}
-	if strings.ContainsAny(s, ".,") {
-		return 0, false
+	if strings.ContainsAny(raw, ".,") {
+		return 0, ErrInvalidPeriod
 	}
-	n, err := strconv.ParseInt(s, 10, 64)
+	n, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || n < math.MinInt32 || n > int64(math.MaxInt32)+1 {
-		return 0, false
+		return 0, ErrOverflow
 	}
-	return n, true
+	return n, nil
 }
 
 func int32Magnitude(n int32) int32 {
@@ -326,13 +268,6 @@ func int64Magnitude(n int32) int64 {
 		return -v
 	}
 	return v
-}
-
-func writeSigned(b *strings.Builder, n int32, suffix byte) {
-	if n == 0 {
-		return
-	}
-	fmt.Fprintf(b, "%+d%c", n, suffix)
 }
 
 func periodFromInt64(years, months, days int64) (Period, bool) {

@@ -1,65 +1,94 @@
 package gotime
 
 import (
-	"errors"
 	"fmt"
 	"time"
 )
 
-var errInvalidOffset = errors.New("invalid timezone offset")
-
-func resolvedResult(input string, kind Kind, cfg *config) ParseResult {
-	return ParseResult{
-		status:    StatusResolved,
-		kind:      kind,
-		Input:     input,
-		Reference: cfg.relativeTo,
-	}
-}
-
 func invalidResult(input string, sentinel error, message, hint string) ParseResult {
 	return ParseResult{
-		status: StatusInvalid,
-		Input:  input,
-		Error:  newTimeError(sentinel, message, input, hint),
+		input:  input,
+		err:    newTimeError(sentinel, message, input, hint),
+		status: statusInvalid,
 	}
 }
 
-func normalizeOffset(offset string) string {
-	if offset == "Z" || offset == "z" {
-		return "Z"
+func resolvedInstant(input string, inst Instant) ParseResult {
+	return ParseResult{
+		input:   input,
+		payload: parsedPayload{a: inst},
+		status:  statusResolved,
+		kind:    kindInstant,
 	}
-	if len(offset) == 5 {
-		return offset[:3] + ":" + offset[3:]
-	}
-	return offset
 }
 
-func parseOffsetSeconds(norm string) (int, error) {
-	if len(norm) != 6 || norm[3] != ':' {
-		return 0, errInvalidOffset
+func resolvedDateTime(input string, dt DateTime, warnings []Warning) ParseResult {
+	return ParseResult{
+		input:    input,
+		warnings: warnings,
+		zone:     dt.zone,
+		payload:  parsedPayload{a: dt.instant},
+		status:   statusResolved,
+		kind:     kindDateTime,
 	}
-	sign := 1
-	switch norm[0] {
-	case '-':
-		sign = -1
-	case '+':
-	default:
-		return 0, errInvalidOffset
-	}
-	h, okH := parseTwoDigits(norm[1], norm[2])
-	m, okM := parseTwoDigits(norm[4], norm[5])
-	if !okH || !okM || h > 23 || m > 59 {
-		return 0, errInvalidOffset
-	}
-	return sign * (h*3600 + m*60), nil
 }
 
-func parseTwoDigits(a, b byte) (int, bool) {
-	if a < '0' || a > '9' || b < '0' || b > '9' {
-		return 0, false
+func resolvedLocalDateTime(input string, ldt LocalDateTime, warnings []Warning) ParseResult {
+	return ParseResult{
+		input:    input,
+		warnings: warnings,
+		payload:  parsedPayload{local: ldt},
+		status:   statusResolved,
+		kind:     kindLocalDateTime,
 	}
-	return int(a-'0')*10 + int(b-'0'), true
+}
+
+func resolvedDate(input string, d Date) ParseResult {
+	return ParseResult{
+		input:   input,
+		payload: parsedPayload{local: LocalDateTime{date: d}},
+		status:  statusResolved,
+		kind:    kindDate,
+	}
+}
+
+func resolvedTime(input string, tm Time, warnings []Warning) ParseResult {
+	return ParseResult{
+		input:    input,
+		warnings: warnings,
+		payload:  parsedPayload{local: LocalDateTime{time: tm}},
+		status:   statusResolved,
+		kind:     kindTime,
+	}
+}
+
+func resolvedDuration(input string, d Duration) ParseResult {
+	return ParseResult{
+		input:   input,
+		payload: parsedPayload{a: Instant{sec: int64(d)}},
+		status:  statusResolved,
+		kind:    kindDuration,
+	}
+}
+
+func resolvedPeriod(input string, p Period) ParseResult {
+	return ParseResult{
+		input:   input,
+		payload: parsedPayload{period: p},
+		status:  statusResolved,
+		kind:    kindPeriod,
+	}
+}
+
+func resolvedInterval(input string, iv Interval, zone Zone, warnings []Warning) ParseResult {
+	return ParseResult{
+		input:    input,
+		warnings: warnings,
+		zone:     zone,
+		payload:  parsedPayload{a: iv.start, b: iv.end},
+		status:   statusResolved,
+		kind:     kindInterval,
+	}
 }
 
 func localDateTimeWarnings(cfg *config, z Zone, truncated bool) []Warning {

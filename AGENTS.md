@@ -1,7 +1,8 @@
 # go-time
 
-Go time values, parsing, and checked arithmetic for `github.com/agentable/go-time`.
-Use the README for caller examples and the specifications for public contracts.
+Zero-dependency Go time values, parsing, and checked arithmetic for
+`github.com/agentable/go-time`. Use the README for caller examples and the
+specifications for public contracts.
 
 ## Commands
 
@@ -17,7 +18,9 @@ Run these from the repository root with Go 1.27.5.
 
 ## Working in this repository
 
-Trace elapsed arithmetic in instants and calendar arithmetic in civil values. Preserve the original precision, the supplied zone rules and any unresolved alternatives at the API boundary.
+Trace elapsed arithmetic in instants and calendar arithmetic in civil values.
+Preserve the original precision, the supplied zone rules, and any unresolved
+alternatives at the API boundary.
 
 1. Read the owning specification and inspect the public entry point, callers,
    tests, and generators before editing. Reproduce bugs at the nearest public
@@ -25,8 +28,8 @@ Trace elapsed arithmetic in instants and calendar arithmetic in civil values. Pr
 2. For implementation work, consult two relevant references when available.
    Use their terminology and comparable behavior to test local design choices.
 3. Prefer standard-library behavior and existing helpers. Preserve exact
-   arithmetic, explicit context, and typed errors. Keep edits scoped and
-   preserve local changes in nested repositories.
+   arithmetic, explicit context, zero external dependencies, and typed errors.
+   Keep edits scoped and preserve local changes in nested repositories.
 4. Verify observable behavior with the focused suite and `task verify`.
    Report failed and skipped checks and reconcile any drift between code,
    contracts, and examples.
@@ -35,11 +38,10 @@ Trace elapsed arithmetic in instants and calendar arithmetic in civil values. Pr
 
 | Path | Responsibility |
 | --- | --- |
-| Root package | Value types, arithmetic, parser, and JSON codecs |
-| `internal/natural/` | Controlled input grammars that produce civil components |
-| `internal/zone/` | Bundled TZif data, immutable snapshots, and civil-time resolution |
-| `internal/zone/geniana/`, `internal/zone/genwindows/` | Generated IANA catalog and Windows name mapping |
-| `internal/zone/genlock/` | Provenance checks for generator inputs |
+| Root package (`gotime`) | Compact value types, checked arithmetic, formal parser, and native text/JSON v2 codecs |
+| `natural/` | Optional multi-locale natural-language parser layered on `gotime` |
+| `internal/zone/` | Bundled TZif data, process-cached immutable snapshots, and O(1) civil-time resolution |
+| `internal/zone/gen/` | Unified locked generator for IANA catalog, Windows mapping, and provenance verification |
 
 Keep calendar periods and elapsed durations in separate types. Keep display,
 persistence, and scheduling policy in callers. A single parser drives both
@@ -62,29 +64,35 @@ and natural input.
 
 ## Coding constraints
 
+- Keep the module zero-dependency (Go standard library only).
 - Return stable error identities through `errors.Is` and keep structured
-  details accessible through `errors.As`. Preserve causes and report actionable
-  hints.
+  details accessible through `errors.As`. Never interpolate untrusted caller
+  input into `TimeError.Message` or `TimeError.Hint`; raw input belongs solely
+  in `TimeError.Input`.
 - For time arithmetic, write the distinct operation directly. Use
   `dt.Add(24 * Hour)` for elapsed time and `dt.AddPeriod(Days(1))` for a
   calendar date change.
 - Keep value receivers immutable and assign decoded values only after
-  validation. Keep `ParseResult` discriminators private.
-- Regenerate catalogs from the locked inputs. Keep compiled artifacts and
-  fixture test data with their generators.
+  validation. Keep `ParseResult`, `Candidate`, `LocalDateTime`, and
+  `LocalResolution` internals private.
+- Regenerate catalogs via `internal/zone/gen` from locked inputs in
+  `internal/zone/sources.json`, keeping IANA `zone.tab` and `zoneinfo.zip`
+  versions in lockstep.
 
 ### Forbidden
 
-- Introduce hidden clocks or process-local timezone defaults, implicit lossy
-  conversions, display formatters, or scheduling policy.
+- Introduce external runtime dependencies, hidden clocks or process-local
+  timezone defaults, implicit lossy conversions, display formatters, or
+  scheduling policy.
 - Reimplement a dependency to work around a defect, encode prose as unused
   runtime data, add policy-only gates, or add tests that only mirror specs.
 
 ## Dependency issue reporting
 
-Record the dependency name and version, trigger, expected and observed results,
-error output, and any suggested workaround in `reports/<dependency-name>.md`.
-Continue work that is independent of the defect.
+Record any toolchain or stdlib defect (name, version, trigger, expected and
+observed results, error output, and suggested workaround) in a local untracked
+note under `reports/<dependency-name>.md` (`reports/*` is gitignored). Continue
+work that is independent of the defect.
 
 ## References
 

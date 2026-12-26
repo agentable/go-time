@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"golang.org/x/text/language"
 )
 
 func TestZoneEncodingKeepsLoadedRules(t *testing.T) {
@@ -30,14 +28,7 @@ func TestZoneEncodingKeepsLoadedRules(t *testing.T) {
 	}
 	path := filepath.Join(dir, "America", "New_York")
 	writeRules := func(offset int32) {
-		// TZif v1: no transitions, one local type and its NUL-terminated name.
-		data := make([]byte, 54)
-		copy(data, "TZif")
-		binary.BigEndian.PutUint32(data[36:40], 1)
-		binary.BigEndian.PutUint32(data[40:44], 4)
-		binary.BigEndian.PutUint32(data[44:48], uint32(offset))
-		copy(data[50:], "TST\x00")
-		if err := os.WriteFile(path, data, 0600); err != nil {
+		if err := os.WriteFile(path, snapshotTZif(nil, nil, []int32{offset}, ""), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,6 +44,9 @@ func TestZoneEncodingKeepsLoadedRules(t *testing.T) {
 	dt, err := i.In(z)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, off := dt.Std().Zone(); off != -12*3600 {
+		t.Fatalf("loaded ZONEINFO offset = %d, want %d", off, -12*3600)
 	}
 	before, err := json.Marshal(dt)
 	if err != nil {
@@ -74,8 +68,8 @@ func TestZoneEncodingKeepsLoadedRules(t *testing.T) {
 		}
 		if step == 0 {
 			var decoded DateTime
-			if err := json.Unmarshal(before, &decoded); !errors.Is(err, ErrOverflow) {
-				t.Errorf("decode should load new rules: %v", err)
+			if err := json.Unmarshal(before, &decoded); err != nil || !decoded.Zone().Equal(z) {
+				t.Errorf("decode should reuse cached named snapshot: %v %v", decoded, err)
 			}
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
@@ -124,19 +118,10 @@ func TestZoneResolutionShortRulePeriod(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "America"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	// TZif v1 with a six-minute rule period at offset -600 seconds.
-	data := make([]byte, 70)
-	copy(data, "TZif")
-	binary.BigEndian.PutUint32(data[32:36], 2)
-	binary.BigEndian.PutUint32(data[36:40], 2)
-	binary.BigEndian.PutUint32(data[40:44], 4)
-	for i, minute := range []int{2, 8} {
-		transition := time.Date(2026, 1, 1, 0, minute, 0, 0, time.UTC).Unix()
-		binary.BigEndian.PutUint32(data[44+i*4:], uint32(transition))
-	}
-	data[52] = 1
-	binary.BigEndian.PutUint32(data[60:64], 4294966696) // int32(-600)
-	copy(data[66:], "TST\x00")
+	// Six-minute rule period at offset -600 seconds.
+	t1 := time.Date(2026, 1, 1, 0, 2, 0, 0, time.UTC).Unix()
+	t2 := time.Date(2026, 1, 1, 0, 8, 0, 0, time.UTC).Unix()
+	data := snapshotTZif([]int64{t1, t2}, []byte{1, 0}, []int32{0, -600}, "")
 	if err := os.WriteFile(filepath.Join(dir, "America", "New_York"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -148,18 +133,18 @@ func TestZoneResolutionShortRulePeriod(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Instant{InstantFromTime(time.Date(2025, 12, 31, 23, 55, 0, 0, time.UTC)), InstantFromTime(time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC))}
+	want := []Instant{InstantFromStd(time.Date(2025, 12, 31, 23, 55, 0, 0, time.UTC)), InstantFromStd(time.Date(2026, 1, 1, 0, 5, 0, 0, time.UTC))}
 	for _, instant := range want {
 		projected, err := instant.In(z)
-		if err != nil || projected.Date() != local.Date || projected.Clock() != local.Time {
+		if err != nil || projected.Date() != local.Date() || projected.Time() != local.Time() {
 			t.Fatalf("fixture oracle mismatch: %v %v", projected, err)
 		}
 	}
 	r := local.Resolve(z)
-	if r.Status != LocalAmbiguous || len(r.Candidates) != 2 {
-		t.Errorf("Resolve: status=%s candidates=%v, want both %v", r.Status, r.Candidates, want)
+	if r.Status() != LocalAmbiguous || len(r.Candidates()) != 2 {
+		t.Errorf("Resolve: status=%s candidates=%v, want both %v", r.Status(), r.Candidates(), want)
 	} else {
-		for i, candidate := range r.Candidates {
+		for i, candidate := range r.Candidates() {
 			if !candidate.Instant().Equal(want[i]) {
 				t.Errorf("candidate %d = %v, want %v", i, candidate, want[i])
 			}
@@ -168,40 +153,23 @@ func TestZoneResolutionShortRulePeriod(t *testing.T) {
 	if _, err := r.Only(); !errors.Is(err, ErrDuplicateTime) {
 		t.Errorf("Only: %v", err)
 	}
-	if _, err := ParseDateTime(local.String(), WithZone(z)); !errors.Is(err, ErrDuplicateTime) {
+	if _, err := ParseDateTime(local.String(), z); !errors.Is(err, ErrDuplicateTime) {
 		t.Errorf("ParseDateTime: %v", err)
 	}
-	if got := Parse(local.String(), WithZone(z)); got.Status() != StatusAmbiguous || len(got.Candidates) != 2 {
-		t.Errorf("Parse: status=%s candidates=%d", got.Status(), len(got.Candidates))
+	if got := Parse(local.String(), WithZone(z)); got.Status() != StatusAmbiguous || len(got.Candidates()) != 2 {
+		t.Errorf("Parse: status=%s candidates=%d", got.Status(), len(got.Candidates()))
 	}
-	if _, err := NewDateTime(local.Date, local.Time, z); !errors.Is(err, ErrDuplicateTime) {
+	if _, err := NewDateTime(local.Date(), local.Time(), z); !errors.Is(err, ErrDuplicateTime) {
 		t.Errorf("NewDateTime: %v", err)
 	}
-	previous, err := ParseDateTime("2025-12-30T23:55:00", WithZone(z))
+	previous, err := ParseDateTime("2025-12-30T23:55:00", z)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := previous.AddPeriod(Days(1)); err != nil || got.Status != LocalAmbiguous || len(got.Candidates) != 2 {
+	if got, err := previous.AddPeriod(Days(1)); err != nil || got.Status() != LocalAmbiguous || len(got.Candidates()) != 2 {
 		t.Errorf("AddPeriod: %v, %v", got, err)
 	}
-	reference := InstantFromTime(time.Date(2025, 12, 30, 12, 0, 0, 0, time.UTC))
-	natural := Parse("tomorrow at 11:55pm", WithInputLocale(language.English), WithReference(reference), WithZone(z))
-	if natural.Status() != StatusAmbiguous || len(natural.Candidates) != 2 {
-		t.Fatalf("natural Parse: %v", natural)
-	}
-	if !natural.Reference.Equal(reference) {
-		t.Errorf("natural Parse reference = %v, want %v", natural.Reference, reference)
-	}
-	for i, candidate := range natural.Candidates {
-		dt, ok := candidate.DateTime()
-		if !ok || !dt.Instant().Equal(want[i]) {
-			t.Errorf("natural candidate %d: %v, want %v", i, candidate, want[i])
-		}
-		if !candidate.Reference.Equal(reference) {
-			t.Errorf("natural candidate %d reference = %v, want %v", i, candidate.Reference, reference)
-		}
-	}
-	_, err = ParseDateTime(local.String(), WithZone(z))
+	_, err = ParseDateTime(local.String(), z)
 	var detail *TimeError
 	if !errors.As(err, &detail) || detail.Input != local.String() || detail.Hint == "" {
 		t.Errorf("typed parse diagnostic: %#v", detail)
@@ -309,11 +277,11 @@ func assertSnapshotResolution(t *testing.T, z Zone, civil time.Time, want []time
 	} else if len(want) > 1 {
 		status = LocalAmbiguous
 	}
-	if r.Status != status || len(r.Candidates) != len(want) {
-		t.Fatalf("Resolve(%s): %s %v, want %s %v", local, r.Status, r.Candidates, status, want)
+	if r.Status() != status || len(r.Candidates()) != len(want) {
+		t.Fatalf("Resolve(%s): %s %v, want %s %v", local, r.Status(), r.Candidates(), status, want)
 	}
-	for i, candidate := range r.Candidates {
-		if !candidate.Std().Equal(want[i]) || candidate.Date() != local.Date || candidate.Clock() != local.Time {
+	for i, candidate := range r.Candidates() {
+		if !candidate.Std().Equal(want[i]) || candidate.Date() != local.Date() || candidate.Time() != local.Time() {
 			t.Errorf("candidate %d = %v, want %v with original civil fields", i, candidate, want[i])
 		}
 	}
@@ -342,10 +310,14 @@ func TestZoneResolutionSnapshotBoundaries(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { assertSnapshotResolution(t, z, tc.civil, tc.want) })
 	}
-	// Replacing rules affects new loads, never the old Location/offset snapshot.
-	fresh := loadSnapshotZone(t, "America/New_York", snapshotTZif(nil, nil, []int32{3600}, ""))
+	// Removing the host file never alters the cached named snapshot; distinct
+	// rule snapshots are isolated through LoadZoneFromTZData.
+	fresh, err := LoadZoneFromTZData("America/New_York", snapshotTZif(nil, nil, []int32{3600}, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if z.Equal(fresh) {
-		t.Fatal("same name with replaced rules must not compare equal")
+		t.Fatal("same name with different rules must not compare equal")
 	}
 	assertSnapshotResolution(t, fresh, at(-5), []time.Time{at(-65)})
 	assertSnapshotResolution(t, z, at(-5), []time.Time{at(-5), at(5), at(15)})
@@ -393,8 +365,8 @@ func TestLoadZoneFromTZDataKeepsDocumentRules(t *testing.T) {
 	if !dt.Instant().Std().Equal(want) || z.ID() != "America/New_York" {
 		t.Fatalf("document rules: %v in %q, want %v", dt, z.ID(), want)
 	}
-	projected, err := InstantFromTime(want).In(z)
-	if err != nil || projected.Clock() != local.Time || projected.Date() != local.Date {
+	projected, err := InstantFromStd(want).In(z)
+	if err != nil || projected.Time() != local.Time() || projected.Date() != local.Date() {
 		t.Fatalf("forward projection: %v, %v", projected, err)
 	}
 	host, err := LoadZone("America/New_York")
@@ -430,7 +402,7 @@ func TestDocumentZoneIdentityAndEncoding(t *testing.T) {
 	if z.Equal(host) || host.Equal(z) {
 		t.Error("custom rules equal named rules")
 	}
-	dt, err := InstantFromTime(time.Date(2026, 10, 14, 15, 0, 0, 0, time.UTC)).In(z)
+	dt, err := InstantFromStd(time.Date(2026, 10, 14, 15, 0, 0, 0, time.UTC)).In(z)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +430,8 @@ func TestLoadZoneFromTZDataRejectsInvalidInput(t *testing.T) {
 		name string
 		data []byte
 	}{
-		{"", valid}, {" \t", valid}, {"UTC", valid}, {"Local", valid},
+		{"", valid}, {" \t", valid}, {"UTC", valid}, {"utc", valid}, {"Local", valid}, {"local", valid},
+		{" UTC ", valid}, {" Office ", valid}, {"+24:00", valid}, {"UTC+24", valid},
 		{"Z", valid}, {"+08", valid}, {"-5", valid}, {"+0800", valid}, {"+08:00", valid},
 		{"+08:00:00", valid}, {"UTC+8", valid}, {"UTC-05:00", valid},
 		{"Test\nZone", valid}, {"Test\x00Zone", valid}, {"\xff", valid},

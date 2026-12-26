@@ -1,33 +1,34 @@
 package gotime
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"testing"
-
-	"golang.org/x/text/language"
 )
 
 func TestParseIntervalRejectsAmbiguousDates(t *testing.T) {
 	t.Parallel()
-	for _, locale := range []string{"", "en-CA", "en-US", "en-GB"} {
+	for _, order := range []DateOrder{DateOrderStrict, DateOrderMonthFirst, DateOrderDayFirst} {
 		for _, input := range []string{"PT1H/04/05/2026", "2026-01-01T00:00:00Z/04/05/2026"} {
-			opts := []Option{WithInputLocale(language.Make(locale))}
+			opts := []Option{WithDateOrder(order)}
 			r := Parse(input, opts...)
-			if _, ok := r.Interval(); ok || r.Status() != StatusInvalid || !errors.Is(r.Error, ErrIncompatibleTypes) {
-				t.Errorf("%s locale=%q: status=%s error=%v", input, locale, r.Status(), r.Error)
+			if _, ok := r.Interval(); ok || r.Status() != StatusInvalid || !errors.Is(r.Err(), ErrIncompatibleTypes) {
+				t.Errorf("%s order=%v: status=%s error=%v", input, order, r.Status(), r.Err())
 			}
 			iv, err := ParseInterval(input, opts...)
 			var detail *TimeError
 			if !iv.IsZero() || !errors.Is(err, ErrIncompatibleTypes) || !errors.As(err, &detail) || detail.Input != input || detail.Hint == "" {
-				t.Errorf("%s locale=%q: interval=%v error=%v", input, locale, iv, err)
+				t.Errorf("%s order=%v: interval=%v error=%v", input, order, iv, err)
 			}
 		}
 	}
 	// A valid first candidate must not hide an incompatible later candidate.
 	r := Parse("2026-11-01T01:30:00", WithZone(MustLoadZone("America/New_York")))
-	r.Candidates = append(r.Candidates, Parse("2026-11-01"))
-	if got := validateIntervalPart("interval", "end", &r); !errors.Is(got.Error, ErrIncompatibleTypes) {
+	dateCand, err := NewCandidate(mustDate(2026, 11, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.candidates = append(r.candidates, dateCand)
+	if got := validateIntervalPart("interval", "end", &r); !errors.Is(got.Err(), ErrIncompatibleTypes) {
 		t.Errorf("mixed endpoint candidates accepted: %#v", got)
 	}
 }
@@ -51,20 +52,20 @@ func TestParse_Interval_InvalidEndpointPreservesSemanticError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			r := Parse(tc.input, WithZone(UTC))
+			r := Parse(tc.input, WithZone(UTC()))
 			if r.Status() != StatusInvalid {
 				t.Fatalf("Parse(%q).Status = %s, want %s", tc.input, r.Status(), StatusInvalid)
 			}
-			if !errors.Is(r.Error, tc.wantErr) {
-				t.Fatalf("Parse(%q).Error = %v, want %v", tc.input, r.Error, tc.wantErr)
+			if !errors.Is(r.Err(), tc.wantErr) {
+				t.Fatalf("Parse(%q).Error = %v, want %v", tc.input, r.Err(), tc.wantErr)
 			}
-			if r.Error.Code != tc.wantCode {
-				t.Errorf("Parse(%q).Error.Code = %q, want %q", tc.input, r.Error.Code, tc.wantCode)
+			if r.Err().Code != tc.wantCode {
+				t.Errorf("Parse(%q).Error.Code = %q, want %q", tc.input, r.Err().Code, tc.wantCode)
 			}
-			if r.Error.Input != tc.input {
-				t.Errorf("Parse(%q).Error.Input = %q, want complete interval", tc.input, r.Error.Input)
+			if r.Err().Input != tc.input {
+				t.Errorf("Parse(%q).Error.Input = %q, want complete interval", tc.input, r.Err().Input)
 			}
-			if r.Error.Hint == "" {
+			if r.Err().Hint == "" {
 				t.Errorf("Parse(%q).Error.Hint is empty", tc.input)
 			}
 		})
@@ -110,17 +111,17 @@ func TestParse_Interval_InvalidScenarios(t *testing.T) {
 			t.Parallel()
 
 			r := Parse(tc.input, tc.opts...)
-			if r.Status() != StatusInvalid || r.Error == nil {
+			if r.Status() != StatusInvalid || r.Err() == nil {
 				t.Fatalf("Parse(%q) = %#v, want invalid result", tc.input, r)
 			}
-			if !errors.Is(r.Error, tc.wantErr) {
-				t.Fatalf("Parse(%q).Error = %v, want %v", tc.input, r.Error, tc.wantErr)
+			if !errors.Is(r.Err(), tc.wantErr) {
+				t.Fatalf("Parse(%q).Error = %v, want %v", tc.input, r.Err(), tc.wantErr)
 			}
-			if r.Error.Code != tc.wantCode {
-				t.Errorf("Parse(%q).Error.Code = %q, want %q", tc.input, r.Error.Code, tc.wantCode)
+			if r.Err().Code != tc.wantCode {
+				t.Errorf("Parse(%q).Error.Code = %q, want %q", tc.input, r.Err().Code, tc.wantCode)
 			}
-			if r.Error.Input != tc.input || r.Error.Hint == "" {
-				t.Errorf("Parse(%q) error input/hint = %q/%q", tc.input, r.Error.Input, r.Error.Hint)
+			if r.Err().Input != tc.input || r.Err().Hint == "" {
+				t.Errorf("Parse(%q) error input/hint = %q/%q", tc.input, r.Err().Input, r.Err().Hint)
 			}
 		})
 	}
@@ -131,15 +132,15 @@ func TestParse_Interval_DateToDate(t *testing.T) {
 	if r.Status() != StatusInvalid {
 		t.Fatalf("status = %v, want Invalid", r.Status())
 	}
-	if r.Error.Code != CodeIncompatibleTypes {
-		t.Errorf("error code = %q, want %q", r.Error.Code, CodeIncompatibleTypes)
+	if r.Err().Code != CodeIncompatibleTypes {
+		t.Errorf("error code = %q, want %q", r.Err().Code, CodeIncompatibleTypes)
 	}
 }
 
 func TestParse_Interval_DatetimeToDatetime(t *testing.T) {
 	r := Parse("2026-03-27T00:00:00Z/2026-03-28T00:00:00Z")
 	if r.Status() != StatusResolved {
-		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 	}
 	if r.Kind() != KindInterval {
 		t.Fatalf("kind = %v, want KindInterval", r.Kind())
@@ -149,7 +150,7 @@ func TestParse_Interval_DatetimeToDatetime(t *testing.T) {
 func TestParse_Interval_StartDuration(t *testing.T) {
 	r := Parse("2026-03-27T00:00:00Z/PT12H")
 	if r.Status() != StatusResolved {
-		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 	}
 	if r.Kind() != KindInterval {
 		t.Fatalf("kind = %v, want KindInterval", r.Kind())
@@ -167,7 +168,7 @@ func TestParse_Interval_StartDuration(t *testing.T) {
 func TestParse_Interval_DurationEnd(t *testing.T) {
 	r := Parse("PT12H/2026-03-28T00:00:00Z")
 	if r.Status() != StatusResolved {
-		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 	}
 	iv, _ := r.Interval()
 	length, err := iv.Length()
@@ -185,23 +186,23 @@ func TestParse_Interval_EndBeforeStart(t *testing.T) {
 	if r.Status() != StatusInvalid {
 		t.Fatalf("status = %v, want Invalid", r.Status())
 	}
-	if r.Error == nil {
+	if r.Err() == nil {
 		t.Fatal("Error = nil, want ErrIntervalReversed details")
 	}
-	if !errors.Is(r.Error, ErrIntervalReversed) {
-		t.Errorf("Error = %v, want ErrIntervalReversed", r.Error)
+	if !errors.Is(r.Err(), ErrIntervalReversed) {
+		t.Errorf("Error = %v, want ErrIntervalReversed", r.Err())
 	}
-	if r.Error.Code != CodeIntervalReversed {
-		t.Errorf("error code = %q, want %q", r.Error.Code, CodeIntervalReversed)
+	if r.Err().Code != CodeIntervalReversed {
+		t.Errorf("error code = %q, want %q", r.Err().Code, CodeIntervalReversed)
 	}
-	if r.Error.Message != "interval end is before start" {
-		t.Errorf("Error.Message = %q, want %q", r.Error.Message, "interval end is before start")
+	if r.Err().Message != "interval end is before start" {
+		t.Errorf("Error.Message = %q, want %q", r.Err().Message, "interval end is before start")
 	}
-	if r.Error.Input != input {
-		t.Errorf("Error.Input = %q, want %q", r.Error.Input, input)
+	if r.Err().Input != input {
+		t.Errorf("Error.Input = %q, want %q", r.Err().Input, input)
 	}
-	if r.Error.Hint != "Ensure the interval end is at or after the start" {
-		t.Errorf("Error.Hint = %q, want %q", r.Error.Hint, "Ensure the interval end is at or after the start")
+	if r.Err().Hint != "Ensure the interval end is at or after the start" {
+		t.Errorf("Error.Hint = %q, want %q", r.Err().Hint, "Ensure the interval end is at or after the start")
 	}
 }
 
@@ -211,16 +212,12 @@ func TestParse_Interval_AmbiguousEndpoint(t *testing.T) {
 		WithZone(MustLoadZone("America/New_York")),
 	)
 	if r.Status() != StatusAmbiguous {
-		t.Fatalf("status = %v (err=%v), want Ambiguous", r.Status(), r.Error)
+		t.Fatalf("status = %v (err=%v), want Ambiguous", r.Status(), r.Err())
 	}
 }
 
 func TestParse_Interval_RejectsNaturalLanguageEndpoint(t *testing.T) {
-	r := Parse(
-		"tomorrow/2026-03-28T00:00:00Z",
-		WithInputLocale(language.English),
-		WithReference(fixedNow),
-	)
+	r := Parse("tomorrow/2026-03-28T00:00:00Z")
 	if r.Status() != StatusInvalid {
 		t.Fatalf("status = %v, want Invalid", r.Status())
 	}
@@ -240,8 +237,8 @@ func TestParseIntervalValidatesBothSides(t *testing.T) {
 	} {
 		for _, input := range []string{fold + "/" + tc.part, tc.part + "/" + fold} {
 			r := Parse(input, WithZone(zone))
-			if r.Status() != StatusInvalid || !errors.Is(r.Error, tc.want) {
-				t.Errorf("%s: %s %v, want %v", input, r.Status(), r.Error, tc.want)
+			if r.Status() != StatusInvalid || !errors.Is(r.Err(), tc.want) {
+				t.Errorf("%s: %s %v, want %v", input, r.Status(), r.Err(), tc.want)
 				continue
 			}
 			_, err := ParseInterval(input, WithZone(zone))
@@ -284,7 +281,7 @@ func TestParseIntervalCompleteCandidates(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			r := Parse(input, WithZone(zone))
 			if len(tc.want) == 0 {
-				if r.Status() != StatusInvalid || !errors.Is(r.Error, ErrIntervalReversed) {
+				if r.Status() != StatusInvalid || !errors.Is(r.Err(), ErrIntervalReversed) {
 					t.Fatalf("reversed result = %#v", r)
 				}
 				return
@@ -296,24 +293,29 @@ func TestParseIntervalCompleteCandidates(t *testing.T) {
 			if r.Status() != wantStatus || r.Kind() != KindInterval {
 				t.Fatalf("result = %s/%s, want %s/interval", r.Status(), r.Kind(), wantStatus)
 			}
-			candidates := r.Candidates
+			var intervals []Interval
 			if r.Status() == StatusResolved {
-				candidates = []ParseResult{r}
-			}
-			if len(candidates) != len(tc.want) {
-				t.Fatalf("candidates = %d, want %d", len(candidates), len(tc.want))
-			}
-			for n, c := range candidates {
-				iv, ok := c.Interval()
-				if !ok || c.Input != input {
-					t.Fatalf("candidate %d is not complete interval: %#v", n, c)
+				iv, ok := r.Interval()
+				if !ok {
+					t.Fatalf("resolved Interval() ok=false")
 				}
+				intervals = []Interval{iv}
+			} else {
+				for n, c := range r.Candidates() {
+					iv, ok := c.Interval()
+					if !ok {
+						t.Fatalf("candidate %d is not interval: %#v", n, c)
+					}
+					intervals = append(intervals, iv)
+				}
+			}
+			if len(intervals) != len(tc.want) {
+				t.Fatalf("intervals = %d, want %d", len(intervals), len(tc.want))
+			}
+			for n, iv := range intervals {
 				if iv.Start().String() != "2026-11-01T"+tc.want[n][0]+"Z" || iv.End().String() != "2026-11-01T"+tc.want[n][1]+"Z" {
 					t.Errorf("candidate %d = %v, want %v", n, iv, tc.want[n])
 				}
-			}
-			if _, err := json.Marshal(r); err != nil {
-				t.Errorf("diagnostic JSON: %v", err)
 			}
 			_, err := ParseInterval(input, WithZone(zone))
 			if len(tc.want) > 1 {
@@ -345,15 +347,15 @@ func TestParseIntervalCompleteCandidates(t *testing.T) {
 	// Directly verify intervalBuildError clones *TimeError without nesting and rewrites Input.
 	inner := newTimeError(ErrOverflow, "endpoint addition overflow", "inner-input", "use a smaller duration")
 	built := intervalBuildError("full/interval", inner)
-	if built.Status() != StatusInvalid || built.Error == nil || built.Error == inner {
+	if built.Status() != StatusInvalid || built.Err() == nil || built.Err() == inner {
 		t.Fatalf("intervalBuildError did not clone TimeError: %#v", built)
 	}
-	if built.Error.Input != "full/interval" || built.Error.Code != CodeOverflow || built.Error.Hint != inner.Hint {
-		t.Errorf("intervalBuildError lost structured details: %#v", built.Error)
+	if built.Err().Input != "full/interval" || built.Err().Code != CodeOverflow || built.Err().Hint != inner.Hint {
+		t.Errorf("intervalBuildError lost structured details: %#v", built.Err())
 	}
 	var nested *TimeError
-	if errors.As(built.Error.Unwrap(), &nested) {
-		t.Errorf("intervalBuildError nested *TimeError inside Err: %#v", built.Error)
+	if errors.As(built.Err().Unwrap(), &nested) {
+		t.Errorf("intervalBuildError nested *TimeError inside Err: %#v", built.Err())
 	}
 	if inner.Input != "inner-input" {
 		t.Errorf("intervalBuildError mutated original inner TimeError: %q", inner.Input)
@@ -364,48 +366,54 @@ func TestParseIntervalMetadata(t *testing.T) {
 	t.Parallel()
 	zone := MustLoadZone("America/New_York")
 	for _, tc := range []struct {
-		input           string
-		zone, precision bool
+		input     string
+		precision bool
 	}{
-		{"2026-01-01T00:00:00Z/2026-01-01T01:00:00Z", true, false},
-		{"2026-01-01T00:00:00Z/2026-01-01T01:00:00", true, false},
-		{"2026-01-01T00:00:00/2026-01-01T01:00:00", false, false},
-		{"2026-01-01T00:00:00.1234567891Z/PT1H", true, true},
-		{"PT1H/2026-01-01T01:00:00.1234567891Z", true, true},
-		{"2026-11-01T01:30:00.1234567891/2026-11-01T08:00:00Z", true, true},
-		{"2026-11-01T01:30:00.1234567891/2026-11-01T03:00:00", false, true},
-		{"2026-11-01T01:15:00.1234567891/2026-11-01T01:30:00.1234567891", false, true},
+		{"2026-01-01T00:00:00Z/2026-01-01T01:00:00Z", false},
+		{"2026-01-01T00:00:00Z/2026-01-01T01:00:00", false},
+		{"2026-01-01T00:00:00/2026-01-01T01:00:00", false},
+		{"2026-01-01T00:00:00.1234567891Z/PT1H", true},
+		{"PT1H/2026-01-01T01:00:00.1234567891Z", true},
+		{"2026-11-01T01:30:00.1234567891/2026-11-01T08:00:00Z", true},
+		{"2026-11-01T01:30:00.1234567891/2026-11-01T03:00:00", true},
+		{"2026-11-01T01:15:00.1234567891/2026-11-01T01:30:00.1234567891", true},
 	} {
 		input := tc.input
 		r := Parse(input, WithZone(zone))
 		if r.Status() == StatusInvalid {
-			t.Fatalf("%s: %v", input, r.Error)
+			t.Fatalf("%s: %v", input, r.Err())
 		}
-		results := append([]ParseResult{r}, r.Candidates...)
-		for _, result := range results {
-			if result.Input != input || result.HasZone != tc.zone || hasWarning(result.Warnings, WarnTruncatedPrecision) != tc.precision {
-				t.Errorf("%s: metadata zone=%v warnings=%v", input, result.HasZone, result.Warnings)
+		if r.Input() != input {
+			t.Errorf("%s: Input = %q", input, r.Input())
+		}
+		checkWarnings := func(ws []Warning) {
+			if hasWarning(ws, WarnTruncatedPrecision) != tc.precision {
+				t.Errorf("%s: warnings=%v, want precision=%v", input, ws, tc.precision)
 			}
 			count := 0
-			for _, w := range result.Warnings {
+			for _, w := range ws {
 				if w.Code == WarnTruncatedPrecision {
 					count++
 				}
 			}
 			if count > 1 {
-				t.Errorf("duplicate precision warning: %v", result.Warnings)
+				t.Errorf("duplicate precision warning: %v", ws)
 			}
+		}
+		checkWarnings(r.Warnings())
+		for _, c := range r.Candidates() {
+			checkWarnings(c.Warnings())
 		}
 	}
 	r := Parse("2026-11-01T01:30:00/2026-11-01T03:00:00", WithZone(zone))
-	for _, candidate := range r.Candidates {
+	for _, candidate := range r.Candidates() {
 		iv, ok := candidate.Interval()
 		if !ok {
 			t.Fatal("not interval")
 		}
 		want := iv.Start().Std().In(zone.Location()).Format("MST (-07:00)")
 		found := false
-		for _, w := range candidate.Warnings {
+		for _, w := range candidate.Warnings() {
 			if w.Code == WarnDuplicateTime {
 				found = true
 				if w.Message != want {

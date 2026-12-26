@@ -18,60 +18,50 @@ var zhSpec = localeSpec{
 		{"昨天", -1},
 		{"前天", -2},
 	},
-	parseDate:  parseZhWeekPrefix,
+	week: &weekSpec{
+		prefixes: []weekPrefix{
+			{"下", 1},
+			{"本", 0},
+			{"这", 0},
+			{"這", 0},
+			{"上", -1},
+		},
+		weekMarkers: []string{"周", "週"},
+		weekdays: []weekdayEntry{
+			{"一", time.Monday},
+			{"二", time.Tuesday},
+			{"三", time.Wednesday},
+			{"四", time.Thursday},
+			{"五", time.Friday},
+			{"六", time.Saturday},
+			{"日", time.Sunday},
+			{"天", time.Sunday},
+		},
+	},
 	parseClock: parseZhClock,
 	parseExtra: parseZhExtra,
+	parseCount: zhNumericValue,
+	units: map[string]unitKind{
+		"小时": unitHour,
+		"小時": unitHour,
+		"分钟": unitMinute,
+		"分鐘": unitMinute,
+		"个月": unitMonth,
+		"個月": unitMonth,
+		"秒":  unitSecond,
+		"天":  unitDay,
+		"周":  unitWeek,
+		"週":  unitWeek,
+		"年":  unitYear,
+	},
+	amounts: []amountRule{
+		{kind: amountCompact, marker: "后", past: false},
+		{kind: amountCompact, marker: "後", past: false},
+		{kind: amountCompact, marker: "前", past: true},
+	},
 }
 
-func parseZhWeekPrefix(s string, base time.Time) (time.Time, string, bool) {
-	r, size := utf8.DecodeRuneInString(s)
-	var weekOffset int
-	switch r {
-	case '下':
-		weekOffset = 1
-	case '本', '这', '這':
-		weekOffset = 0
-	case '上':
-		weekOffset = -1
-	default:
-		return time.Time{}, "", false
-	}
-	rest := s[size:]
-	weekRune, wSize := utf8.DecodeRuneInString(rest)
-	if weekRune != '周' && weekRune != '週' {
-		return time.Time{}, "", false
-	}
-	rest = rest[wSize:]
-	wdRune, wdSize := utf8.DecodeRuneInString(rest)
-	wd, ok := zhWeekdayRune(wdRune)
-	if !ok {
-		return time.Time{}, "", false
-	}
-	return calendarWeekDate(base, weekOffset, wd), rest[wdSize:], true
-}
-
-func zhWeekdayRune(r rune) (time.Weekday, bool) {
-	switch r {
-	case '一':
-		return time.Monday, true
-	case '二':
-		return time.Tuesday, true
-	case '三':
-		return time.Wednesday, true
-	case '四':
-		return time.Thursday, true
-	case '五':
-		return time.Friday, true
-	case '六':
-		return time.Saturday, true
-	case '日', '天':
-		return time.Sunday, true
-	default:
-		return 0, false
-	}
-}
-
-func parseZhClock(rest string) (int, int, Result, bool) {
+func parseZhClock(rest string) (int, int, result, bool) {
 	s := rest
 	timeWord := ""
 	for _, w := range [...]string{"早上", "上午", "下午", "晚上"} {
@@ -84,14 +74,14 @@ func parseZhClock(rest string) (int, int, Result, bool) {
 
 	rawHour, afterHour, ok := cutZhClockHour(s)
 	if !ok {
-		return 0, 0, Result{}, false
+		return 0, 0, result{}, false
 	}
 	afterDot, hasDot := strings.CutPrefix(afterHour, "点")
 	if !hasDot {
 		afterDot, hasDot = strings.CutPrefix(afterHour, "點")
 	}
 	if !hasDot {
-		return 0, 0, Result{}, false
+		return 0, 0, result{}, false
 	}
 
 	min := 0
@@ -101,7 +91,7 @@ func parseZhClock(rest string) (int, int, Result, bool) {
 		} else {
 			minDigits, afterMin := cutDigits(afterDot)
 			if len(minDigits) < 1 || len(minDigits) > 2 || afterMin != "分" {
-				return 0, 0, Result{}, false
+				return 0, 0, result{}, false
 			}
 			min, _ = strconv.Atoi(minDigits)
 		}
@@ -110,19 +100,19 @@ func parseZhClock(rest string) (int, int, Result, bool) {
 	hour, valid := zhApplyTimeWord(rawHour, timeWord)
 	if !valid {
 		return 0, 0, invalidRelativeResult(
-			ErrorInvalidTime,
+			errorInvalidTime,
 			"hour and time-of-day word have no supported interpretation",
 			"use an ISO date-time with an explicit date and a 24-hour clock",
 		), true
 	}
 	if min < 0 || min > 59 {
 		return 0, 0, invalidRelativeResult(
-			ErrorInvalidTime,
+			errorInvalidTime,
 			fmt.Sprintf("invalid minute %d: must be 0-59", min),
 			"use minutes 0-59",
 		), true
 	}
-	return hour, min, Result{}, true
+	return hour, min, result{}, true
 }
 
 func cutZhClockHour(s string) (int, string, bool) {
@@ -177,75 +167,18 @@ func zhApplyTimeWord(hour int, timeWord string) (int, bool) {
 	return hour, true
 }
 
-func parseZhExtra(s string, base time.Time) (Result, bool) {
+func parseZhExtra(s string, base time.Time) (result, bool) {
 	switch s {
 	case "本月底":
 		return dateResult(time.Date(base.Year(), base.Month()+1, 0, 0, 0, 0, 0, base.Location())), true
 	case "下个月", "下個月", "上个月", "上個月":
 		return invalidRelativeResult(
-			ErrorInvalidDate,
+			errorInvalidDate,
 			"month reference does not identify a calendar day",
 			"provide a complete date including the day, such as 2026-02-15",
 		), true
 	}
-	return parseZhRelativeAmount(s)
-}
-
-var zhAmountUnits = [...]struct {
-	suffix string
-	unit   unitKind
-}{
-	{"小时", unitHour},
-	{"小時", unitHour},
-	{"分钟", unitMinute},
-	{"分鐘", unitMinute},
-	{"个月", unitMonth},
-	{"個月", unitMonth},
-	{"秒", unitSecond},
-	{"天", unitDay},
-	{"周", unitWeek},
-	{"週", unitWeek},
-	{"年", unitYear},
-}
-
-func parseZhRelativeAmount(s string) (Result, bool) {
-	past := false
-	var beforeDir string
-	switch {
-	case strings.HasSuffix(s, "后"):
-		beforeDir = s[:len(s)-len("后")]
-	case strings.HasSuffix(s, "後"):
-		beforeDir = s[:len(s)-len("後")]
-	case strings.HasSuffix(s, "前"):
-		beforeDir = s[:len(s)-len("前")]
-		past = true
-	default:
-		return Result{}, false
-	}
-
-	unit := unitNone
-	numStr := ""
-	for _, entry := range zhAmountUnits {
-		if prefix, ok := strings.CutSuffix(beforeDir, entry.suffix); ok {
-			unit = entry.unit
-			numStr = prefix
-			break
-		}
-	}
-	if unit == unitNone || numStr == "" {
-		return Result{}, false
-	}
-	n, ok := zhNumericValue(numStr)
-	if !ok {
-		if isASCIIDigits(numStr) {
-			return invalidResult(ErrorOverflow, "relative count overflows int64", "use a smaller count"), true
-		}
-		return Result{}, false
-	}
-	if past {
-		n = -n
-	}
-	return relativeUnitResult(unit, n), true
+	return result{}, false
 }
 
 // zhNumericValue converts a Chinese or Arabic number string to int64.

@@ -2,7 +2,6 @@ package gotime
 
 import (
 	"bytes"
-	"errors"
 	"testing"
 
 	"encoding/json/v2"
@@ -22,7 +21,7 @@ func TestZoneMarshalJSON(t *testing.T) {
 }
 
 func TestZoneMarshalJSON_UTC(t *testing.T) {
-	b, err := json.Marshal(UTC)
+	b, err := json.Marshal(UTC())
 	if err != nil {
 		t.Fatalf("Marshal error: %v", err)
 	}
@@ -43,14 +42,6 @@ func TestZoneMarshalJSON_ZeroNormalizesToUTC(t *testing.T) {
 	}
 }
 
-func TestZoneMarshalJSON_FixedOffsetRejectsZoneWire(t *testing.T) {
-	z := Zone{id: "+08:00"}
-	_, err := json.Marshal(z)
-	if !errors.Is(err, ErrInvalidZone) {
-		t.Fatalf("Marshal error = %v, want ErrInvalidZone", err)
-	}
-}
-
 func TestZoneUnmarshalJSON(t *testing.T) {
 	var z Zone
 	if err := json.Unmarshal([]byte(`"Asia/Tokyo"`), &z); err != nil {
@@ -67,7 +58,7 @@ func TestZoneJSONRoundTrip(t *testing.T) {
 		orig Zone
 	}{
 		{name: "named IANA zone", orig: MustLoadZone("Asia/Tokyo")},
-		{name: "UTC", orig: UTC},
+		{name: "UTC", orig: UTC()},
 		{name: "zero zone", orig: Zone{}},
 	}
 

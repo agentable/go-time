@@ -37,8 +37,8 @@ func TestDateTimeUnmarshalJSON(t *testing.T) {
 	if dt.Date().Year() != 2026 || dt.Date().Month() != time.March || dt.Date().Day() != 27 {
 		t.Errorf("date = %v, want 2026-03-27", dt.Date())
 	}
-	if dt.Clock().Hour() != 13 {
-		t.Errorf("hour = %d, want 13", dt.Clock().Hour())
+	if dt.Time().Hour() != 13 {
+		t.Errorf("hour = %d, want 13", dt.Time().Hour())
 	}
 }
 
@@ -62,18 +62,6 @@ func TestDateTimeJSONRoundTrip(t *testing.T) {
 	again, err := json.Marshal(got)
 	if err != nil || !bytes.Equal(again, b) {
 		t.Fatalf("second Marshal() = %s, %v; want %s", again, err, b)
-	}
-}
-
-func TestDateTimeMarshalJSON_FixedOffsetRejectsZoneWire(t *testing.T) {
-	loc := time.FixedZone("+09:00", 9*3600)
-	dt := DateTime{
-		t:    time.Date(2026, time.March, 27, 13, 0, 0, 0, loc),
-		zone: Zone{id: "+09:00"},
-	}
-	_, err := json.Marshal(dt)
-	if !errors.Is(err, ErrInvalidZone) {
-		t.Fatalf("Marshal error = %v, want ErrInvalidZone", err)
 	}
 }
 
@@ -153,7 +141,7 @@ func TestDateTimeUnmarshalJSON_RejectsInvalidInstantOrZone(t *testing.T) {
 }
 
 func TestDateTimeMarshalJSON_RejectsInstantOutsideWireDomain(t *testing.T) {
-	dt := DateTime{t: time.Date(10_000, time.January, 1, 0, 0, 0, 0, time.UTC), zone: UTC}
+	dt := DateTime{instant: InstantFromStd(time.Date(10_000, time.January, 1, 0, 0, 0, 0, time.UTC)), zone: UTC()}
 	_, err := json.Marshal(dt)
 	if !errors.Is(err, ErrOverflow) {
 		t.Fatalf("Marshal(year 10000) error = %v, want ErrOverflow", err)
@@ -167,8 +155,8 @@ func TestDateTimeMarshalJSON_RejectsInstantOutsideWireDomain(t *testing.T) {
 func TestDateTimeMarshalJSON_RejectsProjectedCivilYearOutsideWireDomain(t *testing.T) {
 	z := MustLoadZone("Asia/Tokyo")
 	dt := DateTime{
-		t:    time.Date(10_000, time.January, 1, 0, 0, 0, 0, z.Location()),
-		zone: z,
+		instant: InstantFromStd(time.Date(10_000, time.January, 1, 0, 0, 0, 0, z.Location())),
+		zone:    z,
 	}
 
 	_, err := json.Marshal(dt)

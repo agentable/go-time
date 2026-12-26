@@ -2,7 +2,7 @@
 package zone
 
 import (
-	"slices"
+	"math"
 	"time"
 )
 
@@ -18,49 +18,106 @@ const (
 	DSTAmbiguous
 )
 
-// LocalTimeResult holds the outcome of projecting a local wall-clock time into a timezone.
+// LocalTimeResult holds the outcome of projecting a local wall-clock time into
+// a timezone. Up to two matching instants are stored inline with zero heap
+// allocations; rare 3+ overlaps spill into Extra.
 type LocalTimeResult struct {
-	// Status classifies the local time as normal, nonexistent, or ambiguous.
 	Status DSTStatus
-	// Times holds the matching instants in chronological order.
-	Times []time.Time
+	Count  int
+	Inline [2]time.Time
+	Extra  []time.Time
 }
 
-// ProjectLocalTime enumerates every possible offset from the held snapshot.
-// For civil time L, every solution has the form L-offset. Forward projection
-// rejects offsets that are not active there, including historical and footer
-// offsets. No transition spacing or maximum candidate count is assumed.
-func ProjectLocalTime(rules *Rules, year int, month time.Month, day, hour, minute, second int) LocalTimeResult {
-	loc := rules.Location()
-	offsets := []int{0}
-	if rules != nil {
-		offsets = rules.offsets
+// At returns the i-th chronological matching instant (0 <= i < Count).
+func (r *LocalTimeResult) At(i int) time.Time {
+	if i < len(r.Inline) {
+		return r.Inline[i]
 	}
+	return r.Extra[i-len(r.Inline)]
+}
+
+// Slice returns all matching instants as a slice in chronological order.
+func (r *LocalTimeResult) Slice() []time.Time {
+	if r.Count == 0 {
+		return nil
+	}
+	out := make([]time.Time, r.Count)
+	n := min(r.Count, len(r.Inline))
+	copy(out, r.Inline[:n])
+	if r.Count > len(r.Inline) {
+		copy(out[len(r.Inline):], r.Extra)
+	}
+	return out
+}
+
+func (r *LocalTimeResult) append(t time.Time) {
+	if r.Count < len(r.Inline) {
+		r.Inline[r.Count] = t
+	} else {
+		r.Extra = append(r.Extra, t)
+	}
+	r.Count++
+}
+
+// ProjectLocalTime resolves civil wall-clock time L into rules without hiding
+// DST gaps or overlaps. For a valid civil time L, u = L - offset projects back
+// to L iff loc's active UTC offset at u equals offset.
+func ProjectLocalTime(rules *Rules, year int, month time.Month, day, hour, minute, second int) LocalTimeResult {
 	civil := time.Date(year, month, day, hour, minute, second, 0, time.UTC)
-	var candidates []time.Time
-	for _, offset := range offsets {
-		candidate := civil.Add(-time.Duration(offset) * time.Second).In(loc)
-		if sameLocalTime(candidate, year, month, day, hour, minute, second) {
-			candidates = append(candidates, candidate)
+	if rules == nil {
+		return LocalTimeResult{Status: DSTNormal, Count: 1, Inline: [2]time.Time{civil}}
+	}
+	loc := rules.location
+	if len(rules.offsets) == 1 {
+		u := civil.Add(-time.Duration(rules.offsets[0]) * time.Second).In(loc)
+		return LocalTimeResult{Status: DSTNormal, Count: 1, Inline: [2]time.Time{u}}
+	}
+
+	// O(1) non-transition fast path, strictly guarded below safeFastPathEnd so
+	// Go's stdlib POSIX footer tzset ZoneBounds edge cases are never entered.
+	civilUnix := civil.Unix()
+	uMax := civilUnix - int64(rules.minOffset)
+	if rules.safeFastPathEnd != math.MinInt64 && uMax < rules.safeFastPathEnd {
+		_, probeOff := civil.In(loc).Zone()
+		u0 := civil.Add(-time.Duration(probeOff) * time.Second).In(loc)
+		if _, actualOff := u0.Zone(); actualOff == probeOff {
+			start, end := u0.ZoneBounds()
+			uMin := civilUnix - int64(rules.maxOffset)
+			// Compare against zero struct time.Time{} (loc == nil = unbounded)
+			// rather than IsZero(), which would misclassify a finite transition
+			// at 0001-01-01T00:00:00Z.
+			inLower := start == (time.Time{}) || uMin >= start.Unix() //nolint:staticcheck // QF1009: unbounded ZoneBounds returns zero time.Time{} (loc==nil), unlike a finite transition at 0001-01-01T00:00:00Z (loc!=nil).
+			inUpper := end == (time.Time{}) || uMax < end.Unix()      //nolint:staticcheck // QF1009: same distinction for upper bound.
+			if inLower && inUpper {
+				return LocalTimeResult{Status: DSTNormal, Count: 1, Inline: [2]time.Time{u0}}
+			}
 		}
 	}
-	slices.SortFunc(candidates, time.Time.Compare)
-	status := DSTNormal
-	switch len(candidates) {
-	case 0:
-		status = DSTNonexistent
-	case 1:
-	default:
-		status = DSTAmbiguous
-	}
-	return LocalTimeResult{Status: status, Times: candidates}
+
+	return projectLocalTimeScan(rules, civil)
 }
 
-func sameLocalTime(t time.Time, year int, month time.Month, day, hour, minute, second int) bool {
-	return t.Year() == year &&
-		t.Month() == month &&
-		t.Day() == day &&
-		t.Hour() == hour &&
-		t.Minute() == minute &&
-		t.Second() == second
+// projectLocalTimeScan enumerates every unique offset in descending order so
+// matching instants (civil - offset) are produced in strictly ascending
+// chronological order without sorting.
+func projectLocalTimeScan(rules *Rules, civil time.Time) LocalTimeResult {
+	loc := rules.location
+	offsets := rules.offsets
+	var result LocalTimeResult
+	for i := len(offsets) - 1; i >= 0; i-- {
+		offset := offsets[i]
+		candidate := civil.Add(-time.Duration(offset) * time.Second).In(loc)
+		if _, actualOff := candidate.Zone(); actualOff == offset {
+			result.append(candidate)
+		}
+	}
+	switch result.Count {
+	case 0:
+		result.Status = DSTNonexistent
+	case 1:
+		result.Status = DSTNormal
+	default:
+		result.Status = DSTAmbiguous
+	}
+	return result
 }

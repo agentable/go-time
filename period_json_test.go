@@ -6,10 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"reflect"
 	"testing"
-
-	"github.com/google/go-cmp/cmp"
 )
 
 func TestPeriodMarshalJSON_Months(t *testing.T) {
@@ -52,8 +49,8 @@ func TestPeriod_JSONRoundTrip(t *testing.T) {
 				t.Fatalf("json.Unmarshal: %v", err)
 			}
 
-			if diff := cmp.Diff(tc.orig, got); diff != "" {
-				t.Errorf("Period round-trip mismatch (-want +got):\n%s", diff)
+			if got != tc.orig {
+				t.Errorf("Period round-trip = %+v, want %+v", got, tc.orig)
 			}
 			again, err := json.Marshal(got)
 			if err != nil {
@@ -75,8 +72,8 @@ func TestPeriod_UnmarshalJSONWeeks(t *testing.T) {
 	}
 
 	want := Period{Days: -14}
-	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("Period mismatch (-want +got):\n%s", diff)
+	if got != want {
+		t.Errorf("Period = %+v, want %+v", got, want)
 	}
 }
 
@@ -92,9 +89,6 @@ func TestPeriod_UnmarshalJSONInvalidText(t *testing.T) {
 			err := json.Unmarshal(input, &got)
 			if !errors.Is(err, ErrInvalidPeriod) {
 				t.Fatalf("json.Unmarshal(%q) error = %v, want ErrInvalidPeriod", iso, err)
-			}
-			if !errors.Is(err, errInvalidPeriodText) {
-				t.Fatalf("json.Unmarshal(%q) error = %v, want errInvalidPeriodText", iso, err)
 			}
 		})
 	}
@@ -121,22 +115,16 @@ func TestPeriodUnmarshalRejectsLegacyAndDuplicateFields(t *testing.T) {
 	}
 }
 
-func TestPeriod_UnmarshalJSONPreservesOverflowAndHasNoObjectTags(t *testing.T) {
+func TestPeriod_UnmarshalJSONPreservesOverflow(t *testing.T) {
 	t.Parallel()
-	typ := reflect.TypeFor[Period]()
-	for i := range typ.NumField() {
-		if tag := typ.Field(i).Tag; tag != "" {
-			t.Errorf("Period.%s has dead struct tag %q, want empty", typ.Field(i).Name, tag)
-		}
-	}
 	for _, iso := range []string{"P2147483648D", "P2147483648Y", "P500000000W", "P+306783378W+2D"} {
 		t.Run(iso, func(t *testing.T) {
 			t.Parallel()
 			original := Period{Years: 1}
 			got := original
 			err := json.Unmarshal([]byte(fmt.Sprintf(`%q`, iso)), &got)
-			if !errors.Is(err, ErrInvalidPeriod) || !errors.Is(err, ErrOverflow) || !errors.Is(err, errInvalidPeriodText) {
-				t.Fatalf("Unmarshal(%q) error = %v, want ErrInvalidPeriod + ErrOverflow + errInvalidPeriodText", iso, err)
+			if !errors.Is(err, ErrInvalidPeriod) || !errors.Is(err, ErrOverflow) {
+				t.Fatalf("Unmarshal(%q) error = %v, want ErrInvalidPeriod + ErrOverflow", iso, err)
 			}
 			te, ok := errors.AsType[*TimeError](err)
 			if !ok || te.Code != CodeInvalidPeriod || te.Hint == "" {

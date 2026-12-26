@@ -2,7 +2,6 @@ package gotime
 
 import (
 	"bytes"
-	"errors"
 	"testing"
 
 	"encoding/json/v2"
@@ -104,14 +103,13 @@ func TestTimeJSONRoundTrip_WithNanoseconds(t *testing.T) {
 	}
 }
 
-func TestTimeMarshalJSON_RejectsInvalidValue(t *testing.T) {
-	_, err := json.Marshal(Time{hour: 24})
-	if !errors.Is(err, ErrInvalidTime) {
-		t.Fatalf("Marshal(invalid Time) error = %v, want ErrInvalidTime", err)
+func TestTimeMarshalJSON_ZeroValueEncodesMidnight(t *testing.T) {
+	b, err := json.Marshal(Time{})
+	if err != nil {
+		t.Fatalf("Marshal(Time{}) error = %v, want nil", err)
 	}
-	var te *TimeError
-	if !errors.As(err, &te) || te.Hint == "" {
-		t.Fatalf("Marshal(invalid Time) error = %#v, want TimeError with hint", err)
+	if string(b) != `"00:00:00"` {
+		t.Fatalf("Marshal(Time{}) = %s, want %q", b, `"00:00:00"`)
 	}
 }
 

@@ -15,15 +15,29 @@ func TestNow_NonZero(t *testing.T) {
 	if got := i.Std(); got.Before(before) || got.After(after) {
 		t.Errorf("Now() = %v, want within [%v, %v]", got, before, after)
 	}
+	if got := i.Std(); got.Round(0) != got {
+		t.Errorf("Now().Std() retains monotonic clock reading: %v", got)
+	}
+	rt, err := ParseInstant(i.String())
+	if err != nil {
+		t.Fatalf("ParseInstant(Now().String()) error = %v", err)
+	}
+	if i != rt {
+		t.Errorf("Now() != ParseInstant(Now().String()): %#v != %#v", i, rt)
+	}
+	seen := map[Instant]bool{i: true}
+	if !seen[rt] {
+		t.Error("map[Instant]bool failed to match round-tripped Now()")
+	}
 }
 
 func TestNowIn_UTCZone(t *testing.T) {
-	dt := NowIn(UTC)
+	dt := NowIn(UTC())
 	if dt.Zone().ID() != "UTC" {
-		t.Errorf("NowIn(UTC).Zone().ID() = %q, want \"UTC\"", dt.Zone().ID())
+		t.Errorf("NowIn(UTC()).Zone().ID() = %q, want \"UTC\"", dt.Zone().ID())
 	}
 	if dt.IsZero() {
-		t.Error("NowIn(UTC) returned zero DateTime")
+		t.Error("NowIn(UTC()) returned zero DateTime")
 	}
 }
 
@@ -40,13 +54,13 @@ func TestTodayIn_Zone(t *testing.T) {
 	before := time.Now().In(z.Location())
 	got := TodayIn(z)
 	after := time.Now().In(z.Location())
-	beforeDate, err := DateFromTime(before)
+	beforeDate, err := DateFromStd(before)
 	if err != nil {
-		t.Fatalf("DateFromTime(%v) error = %v", before, err)
+		t.Fatalf("DateFromStd(%v) error = %v", before, err)
 	}
-	afterDate, err := DateFromTime(after)
+	afterDate, err := DateFromStd(after)
 	if err != nil {
-		t.Fatalf("DateFromTime(%v) error = %v", after, err)
+		t.Fatalf("DateFromStd(%v) error = %v", after, err)
 	}
 	if !got.Equal(beforeDate) && !got.Equal(afterDate) {
 		t.Errorf("TodayIn(America/New_York) = %v, want %v or %v", got, beforeDate, afterDate)
@@ -68,13 +82,13 @@ func TestNowInAndTodayIn_ZeroZoneUseUTC(t *testing.T) {
 	if got := datetime.Std(); got.Before(beforeNow) || got.After(afterNow) {
 		t.Errorf("NowIn(Zone{}) = %v, want within [%v, %v]", got, beforeNow, afterNow)
 	}
-	beforeDate, err := DateFromTime(beforeToday)
+	beforeDate, err := DateFromStd(beforeToday)
 	if err != nil {
-		t.Fatalf("DateFromTime(%v) error = %v", beforeToday, err)
+		t.Fatalf("DateFromStd(%v) error = %v", beforeToday, err)
 	}
-	afterDate, err := DateFromTime(afterToday)
+	afterDate, err := DateFromStd(afterToday)
 	if err != nil {
-		t.Fatalf("DateFromTime(%v) error = %v", afterToday, err)
+		t.Fatalf("DateFromStd(%v) error = %v", afterToday, err)
 	}
 	if !today.Equal(beforeDate) && !today.Equal(afterDate) {
 		t.Errorf("TodayIn(Zone{}) = %v, want %v or %v", today, beforeDate, afterDate)

@@ -17,125 +17,11 @@ import (
 // (Duration) from calendar offsets (Period), and there is no single type
 // that can carry both halves correctly. Callers should parse each half
 // separately.
-type durationParts struct {
-	neg       bool
-	hasT      bool
-	y, mo     string
-	w, d      string
-	h, min, s string
-}
-
-// scanDurationOrPeriod scans (-?)P([+-]?\d+([.,]\d+)?[YMWD])*(T(\d+([.,]\d+)?[HMS])*)? without regexes.
-func scanDurationOrPeriod(input string) (durationParts, bool) {
-	var p durationParts
-	s := input
-	if rest, cut := strings.CutPrefix(s, "-"); cut {
-		p.neg = true
-		s = rest
-	}
-	s, ok := strings.CutPrefix(s, "P")
-	if !ok {
-		return durationParts{}, false
-	}
-
-	dateUnits := [4]byte{'Y', 'M', 'W', 'D'}
-	dateDests := [4]*string{&p.y, &p.mo, &p.w, &p.d}
-	dateIdx := 0
-	i := 0
-	for i < len(s) && s[i] != 'T' {
-		start := i
-		if s[i] == '+' || s[i] == '-' {
-			i++
-		}
-		digStart := i
-		for i < len(s) && isASCIIDigit(s[i]) {
-			i++
-		}
-		if i == digStart {
-			return durationParts{}, false
-		}
-		if i < len(s) && (s[i] == '.' || s[i] == ',') {
-			i++
-			fracStart := i
-			for i < len(s) && isASCIIDigit(s[i]) {
-				i++
-			}
-			if i == fracStart {
-				return durationParts{}, false
-			}
-		}
-		if i >= len(s) {
-			return durationParts{}, false
-		}
-		tag := s[i]
-		matched := false
-		for dateIdx < len(dateUnits) {
-			if dateUnits[dateIdx] == tag {
-				*dateDests[dateIdx] = s[start:i]
-				dateIdx++
-				matched = true
-				break
-			}
-			dateIdx++
-		}
-		if !matched {
-			return durationParts{}, false
-		}
-		i++
-	}
-
-	if i < len(s) && s[i] == 'T' {
-		p.hasT = true
-		i++
-		timeUnits := [3]byte{'H', 'M', 'S'}
-		timeDests := [3]*string{&p.h, &p.min, &p.s}
-		timeIdx := 0
-		for i < len(s) {
-			start := i
-			for i < len(s) && isASCIIDigit(s[i]) {
-				i++
-			}
-			if i == start {
-				return durationParts{}, false
-			}
-			if i < len(s) && (s[i] == '.' || s[i] == ',') {
-				i++
-				fracStart := i
-				for i < len(s) && isASCIIDigit(s[i]) {
-					i++
-				}
-				if i == fracStart {
-					return durationParts{}, false
-				}
-			}
-			if i >= len(s) {
-				return durationParts{}, false
-			}
-			tag := s[i]
-			matched := false
-			for timeIdx < len(timeUnits) {
-				if timeUnits[timeIdx] == tag {
-					*timeDests[timeIdx] = s[start:i]
-					timeIdx++
-					matched = true
-					break
-				}
-				timeIdx++
-			}
-			if !matched {
-				return durationParts{}, false
-			}
-			i++
-		}
-	}
-	return p, i == len(s)
-}
-
-func parseDuration(input string, cfg *config) ParseResult {
-	p, ok := scanDurationOrPeriod(input)
+func parseDuration(input string) ParseResult {
+	p, ok := scanISO8601Span(input, isoSpanAny)
 	if !ok {
 		return invalidResult(input, ErrInvalidFormat,
-			fmt.Sprintf("invalid duration/period text: %q", input),
+			"invalid duration or period format",
 			"Use duration or period text, e.g. PT1H30M (Duration) or P1Y3M (Period)")
 	}
 
@@ -144,7 +30,7 @@ func parseDuration(input string, cfg *config) ParseResult {
 
 	if !hasDateComp && !hasTimeComp {
 		return invalidResult(input, ErrInvalidFormat,
-			fmt.Sprintf("empty duration: %q", input),
+			"duration or period has no components",
 			"Specify at least one component, e.g. PT0S (Duration) or P0D (Period)")
 	}
 
@@ -156,39 +42,37 @@ func parseDuration(input string, cfg *config) ParseResult {
 
 	if hasDateComp && hasTimeComp {
 		return invalidResult(input, ErrInvalidFormat,
-			fmt.Sprintf("input mixes date and time components: %q", input),
+			"input mixes calendar period and clock duration components",
 			"Calendar offsets (Y/M/W/D) belong to Period; clock spans (H/M/S) belong to Duration. Parse each half separately.")
 	}
 
 	if hasDateComp {
-		return parsePeriodParts(input, p, cfg)
+		return parsePeriodParts(input, p)
 	}
-	return parseClockDurationParts(input, p, cfg)
+	return parseClockDurationParts(input, p)
 }
 
-func parsePeriodParts(input string, parts durationParts, cfg *config) ParseResult {
+func parsePeriodParts(input string, parts isoSpan) ParseResult {
 	p, compName, err := accumulatePeriodComponents(parts.neg, parts.y, parts.mo, parts.w, parts.d)
 	if err != nil {
 		if errors.Is(err, ErrOverflow) {
 			return invalidResult(input, ErrOverflow,
-				fmt.Sprintf("period %s component overflows int32: %q", compName, input),
+				"period "+compName+" component overflows int32",
 				"Use smaller year, month, week, or day components")
 		}
 		if compName == "" {
 			return invalidResult(input, ErrInvalidPeriod,
-				fmt.Sprintf("period combines a leading sign with component signs: %q", input),
+				"period combines a leading sign with component signs",
 				"Use one leading sign for all components, or omit it and sign components individually")
 		}
 		return invalidResult(input, ErrInvalidPeriod,
-			fmt.Sprintf("period %s component must be a whole number: %q", compName, input),
+			"period "+compName+" component must be a whole number",
 			"Use whole-number calendar period components such as P1Y, P2M, P3W, or P4D")
 	}
-	r := resolvedResult(input, KindPeriod, cfg)
-	r.period = p
-	return r
+	return resolvedPeriod(input, p)
 }
 
-func parseClockDurationParts(input string, parts durationParts, cfg *config) ParseResult {
+func parseClockDurationParts(input string, parts isoSpan) ParseResult {
 	d, compName, err := accumulateClockDuration(parts.neg, parts.h, parts.min, parts.s)
 	if err != nil {
 		if errors.Is(err, ErrInvalidDuration) {
@@ -200,19 +84,20 @@ func parseClockDurationParts(input string, parts durationParts, cfg *config) Par
 			return invalidResult(input, ErrInvalidDuration, "duration component exceeds supported decimal precision", "use at most nine fractional digits in each duration component")
 		}
 		if compName != "" {
-			return ParseResult{status: StatusInvalid, Input: input, Error: newTimeErrorWithCause(
-				ErrOverflow, err, fmt.Sprintf("duration %s component overflows nanoseconds: %q", compName, input), input, "Use a smaller duration component")}
+			return ParseResult{
+				input:  input,
+				err:    newTimeErrorWithCause(ErrOverflow, err, "duration "+compName+" component overflows nanoseconds", input, "Use a smaller duration component"),
+				status: statusInvalid,
+			}
 		}
 		return durationOverflow(input)
 	}
-	r := resolvedResult(input, KindDuration, cfg)
-	r.duration = d
-	return r
+	return resolvedDuration(input, d)
 }
 
 // accumulateClockDuration is the single owner for exact clock-duration H/M/S
 // parsing, ISO 8601 single-trailing-fraction enforcement, and uint64 overflow
-// checks across ParseDuration and Duration.UnmarshalJSON.
+// checks across ParseDuration and Duration.UnmarshalText.
 func accumulateClockDuration(neg bool, hRaw, mRaw, sRaw string) (Duration, string, error) {
 	limit := durationMagnitudeLimit(neg)
 	var totalNs uint64
@@ -294,7 +179,7 @@ func pow10(n int) uint64 {
 
 func durationOverflow(input string) ParseResult {
 	return invalidResult(input, ErrOverflow,
-		fmt.Sprintf("duration overflows nanoseconds: %q", input),
+		"duration overflows nanoseconds",
 		"Use a smaller duration")
 }
 

@@ -1,12 +1,15 @@
 # Time semantics
 
-A local date and clock reading can identify zero, one or multiple instants in a named zone. Keep the civil value until the caller supplies zone rules and a gap or fold policy. Use a duration for elapsed time and a period for calendar movement across an offset change.
+A local date and clock reading can identify zero, one, or multiple instants in
+a named zone. Keep the civil value until the caller supplies zone rules and a
+gap or fold policy. Use a duration for elapsed time and a period for calendar
+movement across an offset change.
 
 Applications receive time values that can carry an offset, depend on a local
-clock, or represent elapsed or calendar time. go-time lets a caller parse a
-value, inspect ambiguity, preserve the intended precision, and perform the
-corresponding arithmetic. The package owns the value and its failure
-semantics. The caller owns interaction, display, storage, and scheduling.
+clock, or represent elapsed or calendar time. `go-time` lets a caller parse a
+value, inspect ambiguity, preserve intended precision, and perform checked
+arithmetic. The package owns the value and its failure semantics. The caller
+owns interaction, display, storage, and scheduling.
 
 ## Spec coverage
 
@@ -26,24 +29,24 @@ semantics. The caller owns interaction, display, storage, and scheduling.
 
 | Area | Owned paths | Direction |
 | --- | --- | --- |
-| Public value and error semantics | Root package | Uses the standard library and the internal timezone boundary |
-| Input parsing | Root `parse*.go` | Builds the same values for diagnostic and typed entry points |
-| Controlled natural grammar | `internal/natural/` | Returns civil components to the parser for zone resolution |
+| Public value, error, and codec semantics | Root package (`gotime`) | Uses the Go standard library and `internal/zone` |
+| Formal input parsing | Root `scan.go`, `parse*.go` | Drives both diagnostic `Parse` and direct typed parsers |
+| Optional natural-language parsing | `natural/` | Layers multi-locale grammars on top of `gotime.Parse` and `LocalDateTime.Resolve` |
 | Rule snapshots and resolution | `internal/zone/` | Reads bundled or caller-supplied TZif without ambient zone configuration |
-| Data generation | `internal/zone/geniana/`, `internal/zone/genwindows/`, `internal/zone/genlock/` | Verifies locked inputs and produces deterministic catalogs |
+| Data generation | `internal/zone/gen/` | Verifies locked inputs in `sources.json` and produces deterministic catalogs |
 
-The parser determines which value the input denotes. Formal and natural
-local date-times share the civil-time resolver. The rules snapshot owns
-both the standard-library location and the metadata for finding the valid
-occurrences. A caller handles gaps and folds before consuming a DateTime.
+Formal and natural local date-times share the same civil-time resolver. The
+rules snapshot owns both the standard-library location and the metadata for
+finding valid occurrences. Callers handle gaps and folds before consuming a
+`DateTime`.
 
-Exact Duration and calendar Period remain distinct so a call makes its unit
-of arithmetic explicit. A zone can affect a calendar operation. It cannot
-change an Instant's timeline identity.
+Exact `Duration` and calendar `Period` remain distinct so every call makes its
+unit of arithmetic explicit. A zone can affect a calendar operation; it cannot
+change an `Instant`'s timeline identity.
 
 ## Dependencies
 
-Use the standard library for clocks, arithmetic bridges, and Go’s
-native `encoding/json/v2` and `encoding/json/jsontext` for wire boundaries.
-Use `golang.org/x/text/language` for BCP-47 input tags. The runtime loads no
-display locale data or remote time zone rules.
+The module has **zero external dependencies**. It uses only the Go standard
+library, including `encoding` text codecs and `encoding/json/v2` +
+`encoding/json/jsontext`. The runtime loads no display locale data or remote
+timezone rules.

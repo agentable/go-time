@@ -1,46 +1,48 @@
 # Integration boundaries
 
-go-time provides values, parsing, zone rules, arithmetic, structured errors,
-and standard-library bridges. Applications own input routing, presentation,
-host-local timezone discovery, authorization, persistence, and scheduler
-or notification policy. Callers decide whether to request clarification or
-apply a documented rule when a parse yields more than one interpretation.
+`go-time` provides compact values, parsing, named timezone rule snapshots,
+checked arithmetic, structured errors, and standard-library bridges.
+Applications own input routing, presentation, host-local timezone discovery,
+authorization, persistence, and scheduling or notification policy. Callers
+decide how to handle ambiguous parses, DST gaps, and DST folds.
 
-## Protocol values
+## External protocol translation
 
-Validate a protocol's own grammar before translating into these values. For
-example, Field owns presence, defaults, multiplicity, and lexical formats.
-Its clock form requires seconds, while `ParseTime` also accepts `09:30`.
-Separate absence from zero-value tests. Midnight, zero duration, and the
-zero Instant can be provided values. A list of values has no interval
-semantics.
+Validate a wire or schema protocol's own presence, default, multiplicity, and
+lexical grammar before translating into `go-time` values:
 
-| Protocol meaning | Computation boundary |
+- Keep presence distinct from zero values: midnight (`00:00:00`), zero duration
+  (`PT0S`), `0001-01-01`, and the zero `Instant` can all be deliberate values.
+- Formal `ParseTime` accepts human shorthand (`09:30`), while strict wire
+  decoding (`Time.UnmarshalText`) requires `HH:MM:SS[.fraction]`.
+
+| Semantic concept | Computation boundary |
 | --- | --- |
-| Calendar date | Use Date without assigning a zone or midnight |
-| Clock time | Use Time without converting to a duration |
-| Absolute datetime | Use Instant and choose a Zone only for a civil view |
-| Nonnegative binary64 seconds | Check conversion to signed nanoseconds and verify that conversion back preserves the normalized seconds |
+| Calendar date | Use `Date` without assigning a zone or midnight |
+| Clock time | Use `Time` without converting to a `Duration` |
+| Absolute timestamp | Use `Instant`; attach a `Zone` only for a civil view |
+| Floating-point seconds | Quantize explicitly, check signed `int64` nanosecond bounds, and reject unrepresentable values when exactness is required |
 
-Field seconds can round when passing through binary64 and underflow to zero.
-Sub-nanosecond and very large normalized values can be valid in Field while
-remaining outside exact Duration. Callers own explicit quantization and
-must reject unrepresentable values when exact conversion is required.
-Native Duration floating projections do not preserve every integer
-nanosecond. Keep the ISO Duration string for exact native persistence.
-Period has no implicit exact seconds projection.
+`Duration` floating-point projections (`Seconds`, `Minutes`, `Hours`) follow
+`time.Duration` and cannot represent every `int64` nanosecond exactly; persist
+the canonical ISO 8601 text (`AppendText` / `String`) or `Nanoseconds()` when
+exactness matters. `Period` has no implicit seconds conversion.
 
 ## Storage precision
 
-The wire domain permits years `0000..9999` and nine fractional digits.
-Standard JavaScript Date offers a millisecond projection. Store the original
-ISO string when greater precision is required. Unix nanosecond conversion
-has an independent range and can overflow for an otherwise valid Instant.
+The wire domain permits years `0000..9999` and up to nine fractional-second
+digits. Downstream runtimes with coarser precision (such as millisecond-only
+environments) should retain the canonical ISO string when nanosecond fidelity
+is required. Checked Unix epoch projections (`Instant.Unix`, `UnixMilli`,
+`UnixNano`) enforce their own `int64` ranges independently of the wire year
+range.
 
-For PostgreSQL date and timestamp values, validate the supported driver
-mapping, including astronomical year zero where needed. Reject writes and
-comparison thresholds when nonzero digits beyond microseconds prevent exact
-translation. For SQLite, explicitly encode the text or use a checked
-integer representation. Use fixed-width nanosecond UTC text with bytewise
-ordering when an index must order all stored instants. Canonical wire
-strings trim fractional zeros and are unsuitable for that bytewise index.
+For SQL databases:
+
+- Verify driver support for year `0000` and sub-microsecond precision before
+  mapping `Date` or `Instant` to native database types; reject values with
+  nonzero nanoseconds below the database's precision when exact round-trip is
+  required.
+- When storing UTC instants as bytewise-sortable text in SQLite or key-value
+  stores, emit a fixed-width nanosecond format rather than trimmed canonical
+  wire text.

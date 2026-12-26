@@ -6,9 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"golang.org/x/text/language"
-
 	gotime "github.com/agentable/go-time"
+	"github.com/agentable/go-time/natural"
 )
 
 func mustDate(year int, month time.Month, day int) gotime.Date {
@@ -35,9 +34,9 @@ func mustDateTime(d gotime.Date, tm gotime.Time, z gotime.Zone) gotime.DateTime 
 	return dt
 }
 
-// Parse accepts ISO 8601, RFC 3339, and natural language. The three-status
-// result model (Resolved / Ambiguous / Invalid) lets callers handle any
-// input without panicking.
+// Parse accepts ISO 8601, RFC 3339, slash dates, durations, periods, and
+// intervals. The three-status result model (Resolved / Ambiguous / Invalid)
+// lets callers handle any input without panicking.
 func ExampleParse() {
 	r := gotime.Parse("2026-03-27T13:00:00+09:00")
 	if r.Status() != gotime.StatusResolved {
@@ -51,20 +50,14 @@ func ExampleParse() {
 	// 2026-03-27T04:00:00Z
 }
 
-// WithInputLocale enables natural-language parsing in the given language.
-// Use a golang.org/x/text/language Tag — the standard Go BCP-47 type —
-// to avoid binding gotime to any specific i18n library.
-func ExampleWithInputLocale() {
-	ref := gotime.InstantFromTime(time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC))
-	r := gotime.Parse("明天",
-		gotime.WithInputLocale(language.SimplifiedChinese),
-		gotime.WithZone(gotime.MustLoadZone("Asia/Shanghai")),
-		gotime.WithReference(ref),
-	)
-	if r.Status() != gotime.StatusResolved {
-		return
+// Package natural adds optional multi-locale natural-language parsing on top of
+// gotime's formal parser and civil-time resolver.
+func Example_naturalParse() {
+	ref := gotime.InstantFromStd(time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC))
+	d, err := natural.ParseDate("明天", "zh-Hans", gotime.MustLoadZone("Asia/Shanghai"), ref)
+	if err != nil {
+		panic(err)
 	}
-	d, _ := r.Date()
 	fmt.Println(d)
 
 	// Output:
@@ -95,7 +88,7 @@ func ExampleDateTime_AddPeriod() {
 	if err != nil {
 		panic(err)
 	}
-	fmt.Println("Jan 31 + 48h:", exact.Date(), exact.Clock())
+	fmt.Println("Jan 31 + 48h:", exact.Date(), exact.Time())
 
 	// Output:
 	// Jan 31 + 1 month: 2026-02-28
@@ -103,8 +96,7 @@ func ExampleDateTime_AddPeriod() {
 }
 
 // Std returns the underlying time.Time. Use it to bridge a DateTime to any
-// API expecting a stdlib time.Time — for example, a github.com/agentable/go-intl
-// DateTimeFormat or any other formatter.
+// API expecting a stdlib time.Time — for example, a formatter.
 func ExampleDateTime_Std() {
 	zone := gotime.MustLoadZone("Asia/Tokyo")
 	dt := mustDateTime(
@@ -113,35 +105,10 @@ func ExampleDateTime_Std() {
 		zone,
 	)
 
-	// Hand off to stdlib formatter.
 	fmt.Println(dt.Std().Format("2006-01-02 15:04 MST"))
 
 	// Output:
 	// 2026-03-27 13:00 JST
-}
-
-// Decompose breaks a Duration into the ECMA-402 DurationFormat slots
-// (Hours/Minutes/Seconds/Milliseconds/Microseconds/Nanoseconds). The shape
-// mirrors durationformat.Duration so a struct conversion is enough to hand
-// it off — gotime never imports the formatter.
-func ExampleDuration_Decompose() {
-	d := 1*gotime.Hour + 30*gotime.Minute + 250*gotime.Millisecond
-	c := d.Decompose()
-	fmt.Printf("Hours=%d Minutes=%d Milliseconds=%d\n", c.Hours, c.Minutes, c.Milliseconds)
-
-	// Output:
-	// Hours=1 Minutes=30 Milliseconds=250
-}
-
-func ExampleInstant_ValidateWire() {
-	// The local year is 10000, but the UTC instant still fits on the wire.
-	local := time.Date(10000, 1, 1, 0, 30, 0, 0, time.FixedZone("east", 3600))
-	instant := gotime.InstantFromTime(local)
-	if err := instant.ValidateWire(); err != nil {
-		panic(err)
-	}
-	fmt.Println(instant)
-	// Output: 9999-12-31T23:30:00Z
 }
 
 // DateTime values serialize to a stable JSON representation.
@@ -165,27 +132,26 @@ func Example_jsonMarshal() {
 
 func ExampleParseResult() {
 	r := gotime.Parse("PT1H")
-	r.Input = "edited diagnostic label"
 	d, ok := r.Duration()
 	fmt.Println(r.Status(), r.Kind(), d, ok)
 	_, clockOK := r.Time()
 	fmt.Println("clock:", clockOK)
 
 	ambiguous := gotime.Parse("04/05/2026")
-	fmt.Println(ambiguous.Status(), ambiguous.Kind(), len(ambiguous.Candidates))
-	candidate, _ := ambiguous.Candidates[0].Date()
+	fmt.Println(ambiguous.Status(), ambiguous.Kind(), len(ambiguous.Candidates()))
+	candidate, _ := ambiguous.Candidates()[0].Date()
 	fmt.Println(candidate)
 
 	invalid := gotime.Parse("")
-	fmt.Println(invalid.Status(), invalid.Error.Code)
+	fmt.Println(invalid.Status(), invalid.Err().Code)
 	var zero gotime.ParseResult
 	_, ok = zero.Duration()
 	fmt.Println("zero:", ok)
 	// Output:
-	// resolved duration 1h0m0s true
+	// resolved duration PT1H true
 	// clock: false
 	// ambiguous date 2
 	// 2026-04-05
-	// invalid EMPTY_INPUT
+	// invalid INVALID_FORMAT
 	// zero: false
 }

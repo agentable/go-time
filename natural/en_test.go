@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-func enCtx() Context {
-	return Context{
+func enCtx() testCtx {
+	return testCtx{
 		Locale:     "en",
 		RelativeTo: time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC), // Monday
 	}
@@ -33,12 +33,12 @@ func TestEn_RelativeDate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDate {
-				t.Fatalf("Kind = %v, want KindDate", r.Kind)
+			if r.kind != kindDate {
+				t.Fatalf("resultKind = %v, want kindDate", r.kind)
 			}
 			if !equalCivil(r, tt.want) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.want)
@@ -66,12 +66,12 @@ func TestEn_WeekRelative(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDate {
-				t.Fatalf("Kind = %v, want KindDate", r.Kind)
+			if r.kind != kindDate {
+				t.Fatalf("resultKind = %v, want kindDate", r.kind)
 			}
 			if !equalCivil(r, tt.wantDate) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.wantDate)
@@ -98,12 +98,12 @@ func TestEn_DateTime(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDateTime {
-				t.Fatalf("Kind = %v, want KindDateTime", r.Kind)
+			if r.kind != kindDateTime {
+				t.Fatalf("resultKind = %v, want kindDateTime", r.kind)
 			}
 			if !equalCivil(r, tt.wantTime) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.wantTime)
@@ -128,15 +128,15 @@ func TestEn_Duration(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDuration {
-				t.Fatalf("Kind = %v, want KindDuration", r.Kind)
+			if r.kind != kindDuration {
+				t.Fatalf("resultKind = %v, want kindDuration", r.kind)
 			}
-			if r.DurNanos != tt.wantNanos {
-				t.Errorf("DurNanos = %d, want %d", r.DurNanos, tt.wantNanos)
+			if r.durNanos != tt.wantNanos {
+				t.Errorf("DurNanos = %d, want %d", r.durNanos, tt.wantNanos)
 			}
 		})
 	}
@@ -155,15 +155,15 @@ func TestEn_Period(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindPeriod {
-				t.Fatalf("Kind = %v, want KindPeriod", r.Kind)
+			if r.kind != kindPeriod {
+				t.Fatalf("resultKind = %v, want kindPeriod", r.kind)
 			}
-			if r.PeriodDays != tt.wantDays {
-				t.Errorf("PeriodDays = %d, want %d", r.PeriodDays, tt.wantDays)
+			if r.periodDays != tt.wantDays {
+				t.Errorf("PeriodDays = %d, want %d", r.periodDays, tt.wantDays)
 			}
 		})
 	}
@@ -180,17 +180,17 @@ func TestEn_NonMatch(t *testing.T) {
 	}
 	for _, input := range tests {
 		t.Run(input, func(t *testing.T) {
-			_, ok := Parse(input, ctx)
+			_, ok := parseGrammar(input, ctx)
 			if ok {
-				t.Errorf("Parse(%q) returned ok=true, want false", input)
+				t.Errorf("parseGrammar(%q) returned ok=true, want false", input)
 			}
 		})
 	}
 }
 
 func TestEn_NonEnLocale(t *testing.T) {
-	ctx := Context{Locale: "zh-Hans", RelativeTo: time.Now()}
-	_, ok := Parse("today", ctx)
+	ctx := testCtx{Locale: "zh-Hans", RelativeTo: time.Now()}
+	_, ok := parseGrammar("today", ctx)
 	if ok {
 		t.Error("en parser should not handle 'zh-Hans' locale")
 	}
@@ -215,12 +215,12 @@ func TestEn_WeekRelative_AdditionalWeekdays(t *testing.T) {
 		t.Run(tt.input, func(t *testing.T) {
 			t.Parallel()
 
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDate {
-				t.Fatalf("Kind = %v, want KindDate", r.Kind)
+			if r.kind != kindDate {
+				t.Fatalf("resultKind = %v, want kindDate", r.kind)
 			}
 			if !equalCivil(r, tt.wantDate) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.wantDate)

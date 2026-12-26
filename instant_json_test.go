@@ -11,7 +11,7 @@ import (
 )
 
 func TestInstantMarshalJSON(t *testing.T) {
-	i := UnixNanos(0)
+	i := UnixNano(0)
 	b, err := json.Marshal(i)
 	if err != nil {
 		t.Fatalf("Marshal error: %v", err)
@@ -44,7 +44,7 @@ func TestInstantUnmarshalJSON_NormalizesOffsetInput(t *testing.T) {
 	if err := json.Unmarshal(input, &instant); err != nil {
 		t.Fatalf("Unmarshal() error = %v", err)
 	}
-	if !instant.Equal(UnixNanos(0)) {
+	if !instant.Equal(UnixNano(0)) {
 		t.Fatalf("Unmarshal() = %v, want Unix epoch", instant)
 	}
 	got, err := json.Marshal(instant)
@@ -58,7 +58,7 @@ func TestInstantUnmarshalJSON_NormalizesOffsetInput(t *testing.T) {
 }
 
 func TestInstantJSONRoundTrip(t *testing.T) {
-	orig := UnixNanos(1_000_000_007) // nanosecond precision
+	orig := UnixNano(1_000_000_007) // nanosecond precision
 	b, err := json.Marshal(orig)
 	if err != nil {
 		t.Fatalf("Marshal() error = %v", err)
@@ -93,8 +93,8 @@ func TestInstantValidateWireUTCYears(t *testing.T) {
 		{first.In(west), `"0000-01-01T00:00:00Z"`},
 		{last.In(east), `"9999-12-31T23:59:59.999999999Z"`},
 	} {
-		i := InstantFromTime(tc.native)
-		if err := i.ValidateWire(); err != nil {
+		i := InstantFromStd(tc.native)
+		if err := i.validateWire(); err != nil {
 			t.Fatalf("ValidateWire(%v) = %v", tc.native, err)
 		}
 		if got, err := json.Marshal(i); err != nil || string(got) != tc.want {
@@ -102,9 +102,9 @@ func TestInstantValidateWireUTCYears(t *testing.T) {
 		}
 	}
 	for _, native := range []time.Time{first.Add(-time.Nanosecond).In(east), last.Add(time.Nanosecond).In(west)} {
-		i := InstantFromTime(native)
+		i := InstantFromStd(native)
 		_, marshalErr := json.Marshal(i)
-		for _, err := range []error{i.ValidateWire(), marshalErr} {
+		for _, err := range []error{i.validateWire(), marshalErr} {
 			var detail *TimeError
 			if !errors.Is(err, ErrOverflow) || !errors.As(err, &detail) || detail.Code != CodeOverflow || detail.Hint == "" {
 				t.Fatalf("UTC year %d: got %v, want ErrOverflow with hint", i.Std().Year(), err)
@@ -126,9 +126,9 @@ func TestInstantMarshalJSON_RejectsOutOfRangeNanoseconds(t *testing.T) {
 	if err := native.UnmarshalBinary(data); err != nil || native.Nanosecond() < 1_000_000_000 {
 		t.Skip("time.Time.UnmarshalBinary did not preserve out-of-range nanoseconds")
 	}
-	i := InstantFromTime(native)
+	i := InstantFromStd(native)
 	_, marshalErr := json.Marshal(i)
-	for _, err := range []error{i.ValidateWire(), marshalErr} {
+	for _, err := range []error{i.validateWire(), marshalErr} {
 		var detail *TimeError
 		if !errors.Is(err, ErrInvalidFormat) || !errors.As(err, &detail) || detail.Code != CodeInvalidFormat || detail.Hint == "" {
 			t.Fatalf("nanoseconds %d: got %v, want ErrInvalidFormat with hint", native.Nanosecond(), err)
@@ -140,7 +140,7 @@ func BenchmarkInstantValidateWire(b *testing.B) {
 	native := time.Date(2026, 10, 21, 9, 30, 1, 123456789, time.UTC)
 	b.ReportAllocs()
 	for b.Loop() {
-		if err := InstantFromTime(native).ValidateWire(); err != nil {
+		if err := InstantFromStd(native).validateWire(); err != nil {
 			b.Fatal(err)
 		}
 	}

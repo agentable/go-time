@@ -56,14 +56,13 @@ func TestDateJSONRoundTrip(t *testing.T) {
 	}
 }
 
-func TestDateMarshalJSON_RejectsInvalidValue(t *testing.T) {
-	_, err := json.Marshal(Date{})
-	if !errors.Is(err, ErrInvalidDate) {
-		t.Fatalf("Marshal(Date{}) error = %v, want ErrInvalidDate", err)
+func TestDateMarshalJSON_ZeroValueEncodes0001Jan01(t *testing.T) {
+	b, err := json.Marshal(Date{})
+	if err != nil {
+		t.Fatalf("Marshal(Date{}) error = %v, want nil", err)
 	}
-	var te *TimeError
-	if !errors.As(err, &te) || te.Hint == "" {
-		t.Fatalf("Marshal(Date{}) error = %#v, want TimeError with hint", err)
+	if string(b) != `"0001-01-01"` {
+		t.Fatalf("Marshal(Date{}) = %s, want %q", b, `"0001-01-01"`)
 	}
 }
 

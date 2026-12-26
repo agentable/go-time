@@ -1,41 +1,27 @@
 # Errors
 
-## Overview
+## Two-track model
 
-go-time uses the same two-track model as many stdlib APIs:
+`go-time` pairs 13 orthogonal sentinel errors (`errors.Is`) with a structured
+`*TimeError` (`errors.As` / `errors.AsType[*TimeError]`):
 
-- Sentinel `Err*` values for `errors.Is`.
-- Typed `*TimeError` values for `errors.As` and structured metadata.
+| Sentinel | `ErrorCode` | Meaning |
+| --- | --- | --- |
+| `ErrInvalidFormat` | `CodeInvalidFormat` (`"INVALID_FORMAT"`) | Empty, unparseable, or syntactically invalid input |
+| `ErrInvalidDate` | `CodeInvalidDate` (`"INVALID_DATE"`) | Nonexistent calendar date or incomplete date |
+| `ErrInvalidTime` | `CodeInvalidTime` (`"INVALID_TIME"`) | Invalid clock time or unresolved `LocalResolution` |
+| `ErrInvalidDuration` | `CodeInvalidDuration` (`"INVALID_DURATION"`) | Invalid duration syntax, excess duration precision, or negative interval length |
+| `ErrInvalidPeriod` | `CodeInvalidPeriod` (`"INVALID_PERIOD"`) | Invalid period syntax, mixed sign layers, or fractional calendar unit |
+| `ErrInvalidZone` | `CodeInvalidZone` (`"INVALID_ZONE"`) | Unknown/reserved zone ID, invalid offset, invalid TZif, or custom zone encode |
+| `ErrAmbiguousDate` | `CodeAmbiguousDate` (`"AMBIGUOUS_DATE"`) | Multiple plausible date interpretations |
+| `ErrNonexistentTime` | `CodeNonexistentTime` (`"NONEXISTENT_LOCAL_TIME"`) | Local time falls in a DST gap or skipped day |
+| `ErrDuplicateTime` | `CodeDuplicateTime` (`"DUPLICATE_LOCAL_TIME"`) | Local time occurs multiple times in a DST fold |
+| `ErrIntervalReversed` | `CodeIntervalReversed` (`"INTERVAL_END_BEFORE_START"`) | Interval `end < start` |
+| `ErrIntervalsDisjoint` | `CodeIntervalsDisjoint` (`"INTERVALS_DISJOINT"`) | `Interval.Union` on intervals separated by a gap |
+| `ErrOverflow` | `CodeOverflow` (`"OVERFLOW"`) | Arithmetic, civil year (`0000..9999`), or scalar epoch overflow |
+| `ErrIncompatibleTypes` | `CodeIncompatibleTypes` (`"INCOMPATIBLE_TYPES"`) | Typed parser or interval boundary received a different concrete kind |
 
-`*TimeError.Unwrap()` returns an unwrap chain containing the sentinel and, when
-available, the underlying parser, loader, or codec cause. `Code` is for JSON,
-logs, and tools; it does not drive Go control flow.
-
-## ErrorCode
-
-```go
-type ErrorCode string
-
-const (
-    CodeEmptyInput        ErrorCode = "EMPTY_INPUT"
-    CodeInvalidFormat     ErrorCode = "INVALID_FORMAT"
-    CodeInvalidDate       ErrorCode = "INVALID_DATE"
-    CodeInvalidTime       ErrorCode = "INVALID_TIME"
-    CodeInvalidDuration   ErrorCode = "INVALID_DURATION"
-    CodeInvalidPeriod     ErrorCode = "INVALID_PERIOD"
-    CodeInvalidZone       ErrorCode = "INVALID_ZONE"
-    CodeAmbiguousDate     ErrorCode = "AMBIGUOUS_DATE"
-    CodeNonexistentTime   ErrorCode = "NONEXISTENT_LOCAL_TIME"
-    CodeDuplicateTime     ErrorCode = "DUPLICATE_LOCAL_TIME"
-    CodeIntervalReversed  ErrorCode = "INTERVAL_END_BEFORE_START"
-    CodeIntervalsDisjoint ErrorCode = "INTERVALS_DISJOINT"
-    CodeUnparseable       ErrorCode = "UNPARSEABLE"
-    CodeOverflow          ErrorCode = "OVERFLOW"
-    CodeIncompatibleTypes ErrorCode = "INCOMPATIBLE_TYPES"
-)
-```
-
-## TimeError
+## TimeError contract
 
 ```go
 type TimeError struct {
@@ -47,131 +33,36 @@ type TimeError struct {
 }
 ```
 
-Every package-generated `*TimeError` should include an actionable `Hint`.
-`Message` and `Input` may contain caller-provided data. `Error()` MUST exclude
-both fields and return only the fixed `ErrorCode` and matching sentinel text;
-unknown codes return `time error` rather than echoing untrusted fields.
-`Err` stores the unwrap chain, not necessarily the sentinel alone. Callers use
-`errors.Is` for the sentinel and `errors.As` for an underlying typed cause.
+- **Safe, descriptive `Error()`**: Returns `<sentinel>: <Message>` when
+  `Message` is non-empty, `<sentinel>` when `Message` is empty, `"<nil>"` on a
+  nil receiver, and `"time error"` for an unknown `Code`.
+- **Untrusted input isolation**: Package-created `*TimeError` values NEVER
+  interpolate untrusted caller input into `Message` or `Hint`. Raw caller input
+  lives exclusively in `TimeError.Input`, preventing log/ANSI/newline injection
+  through `err.Error()`.
+- **Actionable hints**: Every package-created `*TimeError` carries a non-empty
+  `Hint`.
+- **Unwrap chain**: `Unwrap()` returns the sentinel and any real underlying
+  cause (`*time.ParseError`, `ErrOverflow`, loader error) without synthetic
+  private duplicate sentinels. `Code` is wire/log metadata and does not drive
+  `errors.Is`.
+- **JSON**: `TimeError` JSON is diagnostic output (`code`, `message`, `input`,
+  `hint`); `Err` is omitted (`json:"-"`).
 
-## Sentinels
+## Codec error semantics
 
-Each error code has a matching sentinel:
+- **Malformed JSON**: `encoding/json/v2` returns `*jsontext.SyntacticError` directly.
+- **Wrong JSON token on scalar `TextUnmarshaler` types**: `encoding/json/v2`
+  returns `*json.SemanticError` directly without calling `UnmarshalText`.
+- **Empty string or invalid semantic value**: `UnmarshalText` /
+  `UnmarshalJSONFrom` returns `*TimeError` with the domain sentinel
+  (`ErrInvalidFormat`, `ErrInvalidDate`, `ErrInvalidTime`, `ErrInvalidDuration`,
+  `ErrInvalidPeriod`, `ErrInvalidZone`, `ErrIntervalReversed`, `ErrOverflow`).
+  `Duration` and `Period` range overflows retain both their outer category
+  (`ErrInvalidDuration` / `ErrInvalidPeriod`) and `ErrOverflow`.
+- **Atomicity**: Failed decodes never mutate the destination receiver.
 
-```go
-var (
-    ErrEmptyInput        error
-    ErrInvalidFormat     error
-    ErrInvalidDate       error
-    ErrInvalidTime       error
-    ErrInvalidDuration   error
-    ErrInvalidPeriod     error
-    ErrInvalidZone       error
-    ErrAmbiguousDate     error
-    ErrNonexistentTime   error
-    ErrDuplicateTime     error
-    ErrIntervalReversed  error
-    ErrIntervalsDisjoint error
-    ErrUnparseable       error
-    ErrOverflow          error
-    ErrIncompatibleTypes error
-)
-```
+## Panics
 
-Sentinel text is a short, lowercase phrase without a `gotime:` package prefix.
-This keeps it composable when callers add operation context. Sentinel identity
-and `ErrorCode`, not the text, own programmatic classification.
-
-Use names by type:
-
-- `Code*` is machine-readable string metadata.
-- `Err*` is a sentinel `error`.
-
-## Usage
-
-```go
-if errors.Is(err, gotime.ErrAmbiguousDate) {
-    // control flow
-}
-
-var te *gotime.TimeError
-if errors.As(err, &te) {
-    log.Printf("code=%s", te.Code)
-}
-```
-
-Do not use `te.Code` for Go control flow when a sentinel exists.
-Apply an application-owned redaction policy before logging `te.Message`,
-`te.Input`, or `te.Hint`; all three may include input-derived content.
-
-## ParseResult Relationship
-
-- `Parse` returns `ParseResult`, not `error`.
-- `StatusInvalid` carries `ParseResult.Error`.
-- `StatusAmbiguous` carries `ParseResult.Candidates`.
-- Typed parsers translate non-resolved or wrong-kind results into `*TimeError`.
-- Typed parsers keep ambiguity causes precise: slash-date ambiguity wraps `ErrAmbiguousDate`, while DST fall-back duplicate local times wrap `ErrDuplicateTime`.
-- Interval parsing keeps a recognized endpoint's semantic sentinel and code;
-  its `TimeError.Input` is rewritten to the complete interval while the
-  endpoint hint and unwrap chain remain inspectable.
-- Ambiguity warning metadata never determines ambiguity sentinel identity.
-- A resolved, matching-kind result with `WarnTruncatedPrecision` is rejected by
-  typed parsers with `ErrInvalidFormat`, a zero value, and an actionable hint.
-  Other warnings remain diagnostic.
-
-Empty input in `Parse` returns `ErrEmptyInput` with `CodeEmptyInput`.
-
-## JSON
-
-`TimeError` JSON uses:
-
-```json
-{"code":"AMBIGUOUS_DATE","message":"...","input":"04/05/2026","hint":"..."}
-```
-
-`ParseResult` embeds errors under `error` when invalid.
-JSON preserves `Message`, `Input`, and `Hint` for structured consumers; it is
-not a sanitized log payload.
-
-This JSON is diagnostic output only. It preserves the stable `ErrorCode` and
-structured details, but `Err` and all underlying parser, loader, or codec
-causes are omitted. Decoding those fields into a `TimeError` does not restore
-sentinel identity or make `errors.Is` work. Go callers that need sentinel or
-cause inspection must retain the original in-process error; cross-wire callers
-may classify the stable `code` according to their own protocol policy.
-
-Concrete value decoders classify wrong field types, unknown members, missing
-required fields, and wrong JSON types as `ErrInvalidFormat` with a `*TimeError` and
-an actionable hint. When jsonv2 supplies an underlying structural cause, it
-remains reachable through `errors.As` but is excluded from `TimeError.Error()`.
-Malformed top-level JSON never reaches a concrete type decoder; jsonv2 returns
-its `*jsontext.SyntacticError` directly.
-
-After structure validation, concrete value decoders map invalid dates, clock
-times, exact durations, calendar periods, zones, intervals, and RFC3339 values
-to their precise existing sentinel. These failures support `errors.As` to
-`*TimeError`, always include a Hint, and retain an underlying parser or loader
-cause when one exists.
-
-Duration JSON keeps `ErrInvalidDuration` as its outer semantic category.
-Both a component overflow and an overflow of the component sum also retain
-`ErrOverflow`, independent of whether the same value uses seconds or an H/M/S
-decomposition. Excess decimal precision is not a range overflow. Period JSON
-likewise keeps `ErrInvalidPeriod` as its outer semantic category while retaining
-`ErrOverflow` when any component or combined week/day count overflows `int32`.
-
-## Public Panics
-
-Only `MustLoadZone` may panic. Every other public API returns a value plus `error`, a `ParseResult`, or a deterministic value.
-
-## Forbidden
-
-- Do not return vague errors without actionable hints from package APIs.
-- Do not encode `Parse` ambiguity as a Go `error`.
-- Do not mix `Code*` and `Err*` naming.
-- Do not add public panic APIs beyond `MustLoadZone`.
-
-Nonexistent-local-time diagnostics identify the invalid full date/time and zone.
-Their hints suggest an existing full local date/time or an explicit offset;
-they do not guess transition boundaries or suggest unverified replacement
-clocks. This applies to non-hour transitions and skipped dates as well as DST.
+Only `MustLoadZone` may panic. Every other exported function and method is
+total or returns an error / `ParseResult`.

@@ -3,8 +3,6 @@ package gotime
 import (
 	"errors"
 	"testing"
-
-	"golang.org/x/text/language"
 )
 
 func TestTypedParsersRejectTruncatedPrecision(t *testing.T) {
@@ -13,32 +11,32 @@ func TestTypedParsersRejectTruncatedPrecision(t *testing.T) {
 		name  string
 		input string
 		opts  []Option
-		parse func(string, ...Option) (bool, error)
+		parse func(string) (bool, error)
 	}{
-		{"time", "12:30:45.1234567891", nil, func(s string, opts ...Option) (bool, error) { v, err := ParseTime(s, opts...); return v.IsZero(), err }},
-		{"zero suffix", "12:30:45.1234567890", nil, func(s string, opts ...Option) (bool, error) { v, err := ParseTime(s, opts...); return v.IsZero(), err }},
-		{"instant", "2026-10-19T12:30:45.1234567891Z", nil, func(s string, opts ...Option) (bool, error) {
-			v, err := ParseInstant(s, opts...)
+		{"time", "12:30:45.1234567891", nil, func(s string) (bool, error) { v, err := ParseTime(s); return v.IsZero(), err }},
+		{"zero suffix", "12:30:45.1234567890", nil, func(s string) (bool, error) { v, err := ParseTime(s); return v.IsZero(), err }},
+		{"instant", "2026-10-19T12:30:45.1234567891Z", nil, func(s string) (bool, error) {
+			v, err := ParseInstant(s)
 			return v.IsZero(), err
 		}},
-		{"local", "2026-10-19T12:30:45.1234567891", nil, func(s string, opts ...Option) (bool, error) {
-			v, err := ParseLocalDateTime(s, opts...)
-			return v.Date.IsZero() && v.Time.IsZero(), err
+		{"local", "2026-10-19T12:30:45.1234567891", nil, func(s string) (bool, error) {
+			v, err := ParseLocalDateTime(s)
+			return v.Date().IsZero() && v.Time().IsZero(), err
 		}},
-		{"zoned", "2026-10-19T12:30:45.1234567891", []Option{WithZone(UTC)}, func(s string, opts ...Option) (bool, error) {
-			v, err := ParseDateTime(s, opts...)
+		{"zoned", "2026-10-19T12:30:45.1234567891", []Option{WithZone(UTC())}, func(s string) (bool, error) {
+			v, err := ParseDateTime(s, UTC())
 			return v.IsZero(), err
 		}},
-		{"interval start", "2026-10-19T12:30:45.1234567891Z/2026-10-20T12:00:00Z", nil, func(s string, opts ...Option) (bool, error) {
-			v, err := ParseInterval(s, opts...)
+		{"interval start", "2026-10-19T12:30:45.1234567891Z/2026-10-20T12:00:00Z", nil, func(s string) (bool, error) {
+			v, err := ParseInterval(s)
 			return v.IsZero(), err
 		}},
-		{"interval end", "2026-10-19T12:00:00Z/2026-10-20T12:30:45.1234567891Z", nil, func(s string, opts ...Option) (bool, error) {
-			v, err := ParseInterval(s, opts...)
+		{"interval end", "2026-10-19T12:00:00Z/2026-10-20T12:30:45.1234567891Z", nil, func(s string) (bool, error) {
+			v, err := ParseInterval(s)
 			return v.IsZero(), err
 		}},
-		{"interval duration", "2026-10-19T12:30:45.1234567891Z/PT1H", nil, func(s string, opts ...Option) (bool, error) {
-			v, err := ParseInterval(s, opts...)
+		{"interval duration", "2026-10-19T12:30:45.1234567891Z/PT1H", nil, func(s string) (bool, error) {
+			v, err := ParseInterval(s)
 			return v.IsZero(), err
 		}},
 	}
@@ -46,10 +44,10 @@ func TestTypedParsersRejectTruncatedPrecision(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			r := Parse(tt.input, tt.opts...)
-			if r.Status() != StatusResolved || !hasWarning(r.Warnings, WarnTruncatedPrecision) {
-				t.Fatalf("diagnostic Parse = %s, %v", r.Status(), r.Warnings)
+			if r.Status() != StatusResolved || !hasWarning(r.Warnings(), WarnTruncatedPrecision) {
+				t.Fatalf("diagnostic Parse = %s, %v", r.Status(), r.Warnings())
 			}
-			zero, err := tt.parse(tt.input, tt.opts...)
+			zero, err := tt.parse(tt.input)
 			if !zero || !errors.Is(err, ErrInvalidFormat) {
 				t.Fatalf("typed parse: zero = %v, error = %v; want zero and ErrInvalidFormat", zero, err)
 			}
@@ -70,7 +68,7 @@ func TestTypedPrecisionChecksPreserveOtherParseSemantics(t *testing.T) {
 		want  error
 	}{
 		{"wrong kind", func() error { _, err := ParseDate("12:30:45.1234567891"); return err }, ErrIncompatibleTypes},
-		{"duplicate time", func() error { _, err := ParseDateTime("2026-11-01T01:30:45.1234567891", WithZone(zone)); return err }, ErrDuplicateTime},
+		{"duplicate time", func() error { _, err := ParseDateTime("2026-11-01T01:30:45.1234567891", zone); return err }, ErrDuplicateTime},
 		{"invalid time", func() error { _, err := ParseTime("25:30:45.1234567891"); return err }, ErrInvalidTime},
 		{"duration", func() error { _, err := ParseDuration("PT0.1234567891S"); return err }, ErrInvalidDuration},
 	} {
@@ -85,10 +83,10 @@ func TestTypedPrecisionChecksPreserveOtherParseSemantics(t *testing.T) {
 		t.Fatalf("short clock = %s, %v", clock, err)
 	}
 	input := "2026-10-19T12:30:45.123456789"
-	if r := Parse(input, WithZone(UTC)); !hasWarning(r.Warnings, WarnAssumedZone) {
+	if r := Parse(input, WithZone(UTC())); !hasWarning(r.Warnings(), WarnAssumedZone) {
 		t.Fatal("expected diagnostic assumed-zone warning")
 	}
-	if _, err := ParseDateTime(input, WithZone(UTC)); err != nil {
+	if _, err := ParseDateTime(input, UTC()); err != nil {
 		t.Fatalf("assumed-zone warning rejected: %v", err)
 	}
 }
@@ -120,12 +118,12 @@ func TestParseInstant_KindMismatch(t *testing.T) {
 			wantHint: "input parsed as date, call ParseDate instead",
 		},
 		{
-			name: "datetime",
+			name: "local datetime",
 			parse: func() error {
-				_, err := ParseInstant("2026-03-27T13:00:00", WithZone(UTC))
+				_, err := ParseInstant("2026-03-27T13:00:00")
 				return err
 			},
-			wantHint: "input parsed as datetime, call ParseDateTime instead",
+			wantHint: "input parsed as local_datetime, call ParseLocalDateTime instead",
 		},
 		{
 			name: "time",
@@ -164,7 +162,7 @@ func TestParseInstant_KindMismatch(t *testing.T) {
 }
 
 func TestParseDateTime_Resolves(t *testing.T) {
-	dt, err := ParseDateTime("2026-03-27T13:00:00", WithZone(MustLoadZone("Asia/Tokyo")))
+	dt, err := ParseDateTime("2026-03-27T13:00:00", MustLoadZone("Asia/Tokyo"))
 	if err != nil {
 		t.Fatalf("ParseDateTime error: %v", err)
 	}
@@ -173,8 +171,8 @@ func TestParseDateTime_Resolves(t *testing.T) {
 	}
 }
 
-func TestParseDateTime_RejectsLocalDateTimeWithoutZone(t *testing.T) {
-	_, err := ParseDateTime("2026-03-27T13:00:00")
+func TestParseDateTime_RejectsExplicitOffset(t *testing.T) {
+	_, err := ParseDateTime("2026-03-27T13:00:00+09:00", UTC())
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -224,8 +222,8 @@ func TestParseDate_AmbiguousReturnsError(t *testing.T) {
 	}
 }
 
-func TestParseDate_ResolvesWithLocale(t *testing.T) {
-	d, err := ParseDate("04/05/2026", WithInputLocale(language.MustParse("en-US")))
+func TestParseDate_ResolvesWithDateOrder(t *testing.T) {
+	d, err := ParseDate("04/05/2026", WithDateOrder(DateOrderMonthFirst))
 	if err != nil {
 		t.Fatalf("ParseDate error: %v", err)
 	}
@@ -307,7 +305,7 @@ func TestTypedParsers_ReturnErrorSentinels(t *testing.T) {
 		{
 			name: "duplicate local datetime",
 			parse: func() error {
-				_, err := ParseDateTime("2026-11-01T01:30:00", WithZone(MustLoadZone("America/New_York")))
+				_, err := ParseDateTime("2026-11-01T01:30:00", MustLoadZone("America/New_York"))
 				return err
 			},
 			wantErr:  ErrDuplicateTime,
@@ -316,7 +314,7 @@ func TestTypedParsers_ReturnErrorSentinels(t *testing.T) {
 		{
 			name: "non-hour duplicate local datetime",
 			parse: func() error {
-				_, err := ParseDateTime("2026-04-05T01:45:00", WithZone(MustLoadZone("Australia/Lord_Howe")))
+				_, err := ParseDateTime("2026-04-05T01:45:00", MustLoadZone("Australia/Lord_Howe"))
 				return err
 			},
 			wantErr:  ErrDuplicateTime,
@@ -355,7 +353,7 @@ func TestTypedParsers_ReturnErrorSentinels(t *testing.T) {
 		{
 			name: "interval invalid start date",
 			parse: func() error {
-				_, err := ParseInterval("2026-02-30T00:00:00/2026-03-27T00:00:00", WithZone(UTC))
+				_, err := ParseInterval("2026-02-30T00:00:00/2026-03-27T00:00:00", WithZone(UTC()))
 				return err
 			},
 			wantErr:  ErrInvalidDate,
@@ -364,7 +362,7 @@ func TestTypedParsers_ReturnErrorSentinels(t *testing.T) {
 		{
 			name: "interval invalid end time",
 			parse: func() error {
-				_, err := ParseInterval("2026-03-27T00:00:00/2026-03-28T25:00:00", WithZone(UTC))
+				_, err := ParseInterval("2026-03-27T00:00:00/2026-03-28T25:00:00", WithZone(UTC()))
 				return err
 			},
 			wantErr:  ErrInvalidTime,
@@ -432,12 +430,12 @@ func TestParseDate_InvalidPropagatesError(t *testing.T) {
 }
 
 func TestParseResultError_InvalidWithoutErrorHasHint(t *testing.T) {
-	err := parseResultError(&ParseResult{status: StatusInvalid, Input: "??"}, KindDate)
+	err := parseResultError(&ParseResult{status: statusInvalid, input: "??"}, kindDate)
 	if err == nil {
 		t.Fatal("parseResultError() error = nil, want error")
 	}
-	if !errors.Is(err, ErrUnparseable) {
-		t.Fatalf("parseResultError() error = %v, want ErrUnparseable", err)
+	if !errors.Is(err, ErrInvalidFormat) {
+		t.Fatalf("parseResultError() error = %v, want ErrInvalidFormat", err)
 	}
 	var te *TimeError
 	if !errors.As(err, &te) {
@@ -455,11 +453,11 @@ func TestParseResultError_DuplicateCauseDoesNotDependOnWarnings(t *testing.T) {
 	if r.Status() != StatusAmbiguous {
 		t.Fatalf("Parse() status = %q, want ambiguous", r.Status())
 	}
-	r.Warnings = nil
-	for i := range r.Candidates {
-		r.Candidates[i].Warnings = nil
+	r.warnings = nil
+	for i := range r.candidates {
+		r.candidates[i].warnings = nil
 	}
-	err := parseResultError(&r, KindDateTime)
+	err := parseResultError(&r, kindDateTime)
 	if !errors.Is(err, ErrDuplicateTime) {
 		t.Fatalf("parseResultError() error = %v, want ErrDuplicateTime", err)
 	}

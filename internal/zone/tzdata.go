@@ -43,10 +43,8 @@ var bundledIndex = sync.OnceValues(func() (*bundledZoneIndex, error) {
 })
 
 // bundledRulesCache caches immutable *Rules parsed from the compile-time
-// embedded zoneinfo.zip. Keys are strictly verified members of bundledIndex.files,
-// bounding cache size to the finite bundled archive. Host and ZONEINFO sources
-// are never cached here so file replacements take effect on subsequent loads.
-var bundledRulesCache sync.Map // map[string]*Rules
+// embedded zoneinfo.zip for bundled fallback loads.
+var bundledRulesCache sync.Map // map[string]*namedLoadEntry
 
 func asciiLower(s string) (string, bool) {
 	hasUpper := false
@@ -99,22 +97,24 @@ func loadBundledRules(name string) (*Rules, error) {
 	if !ok {
 		return nil, fs.ErrNotExist
 	}
-	if cached, ok := bundledRulesCache.Load(name); ok {
-		return cached.(*Rules), nil
+	v, ok := bundledRulesCache.Load(name)
+	if !ok {
+		v, _ = bundledRulesCache.LoadOrStore(name, &namedLoadEntry{})
 	}
-	file, err := entry.Open()
-	if err != nil {
-		return nil, err
-	}
-	data, err := readTZif(file)
-	_ = file.Close()
-	if err != nil {
-		return nil, err
-	}
-	rules, err := loadRules(name, data)
-	if err != nil {
-		return nil, err
-	}
-	actual, _ := bundledRulesCache.LoadOrStore(name, rules)
-	return actual.(*Rules), nil
+	slot := v.(*namedLoadEntry)
+	slot.once.Do(func() {
+		file, err := entry.Open()
+		if err != nil {
+			slot.err = err
+			return
+		}
+		data, err := readTZif(file)
+		_ = file.Close()
+		if err != nil {
+			slot.err = err
+			return
+		}
+		slot.rules, slot.err = loadRules(name, data, false)
+	})
+	return slot.rules, slot.err
 }

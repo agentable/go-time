@@ -1,4 +1,5 @@
-// Package natural parses controlled multi-locale relative date, time, duration, and period grammars.
+// Package natural parses controlled multi-locale relative date, time, duration,
+// and period grammars on top of github.com/agentable/go-time.
 package natural
 
 import (
@@ -7,43 +8,31 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
-// Kind identifies the category of a natural language parse result.
-type Kind uint8
+type resultKind uint8
 
 const (
-	// KindNone indicates that the input was not recognized as a natural expression.
-	KindNone Kind = iota
-	// KindDate indicates a calendar date (Year, Month, Day).
-	KindDate
-	// KindDateTime indicates a local date and clock time (Year..Nanosecond).
-	KindDateTime
-	// KindDuration indicates an exact nanosecond duration (DurNanos).
-	KindDuration
-	// KindPeriod indicates a calendar period (PeriodYears, PeriodMonths, PeriodDays).
-	KindPeriod
-	// KindInvalid indicates a recognized natural expression that violates domain bounds.
-	KindInvalid
+	kindNone resultKind = iota
+	kindDate
+	kindDateTime
+	kindDuration
+	kindPeriod
+	kindInvalid
 )
 
-// ErrorKind identifies the structured failure category for KindInvalid results.
-type ErrorKind uint8
+type errorKind uint8
 
 const (
-	// ErrorNone indicates no error.
-	ErrorNone ErrorKind = iota
-	// ErrorOverflow indicates numeric or calendar range overflow.
-	ErrorOverflow
-	// ErrorInvalidDate indicates an invalid or incomplete calendar date.
-	ErrorInvalidDate
-	// ErrorInvalidTime indicates an invalid clock time.
-	ErrorInvalidTime
-	// ErrorInvalidDuration indicates an invalid relative duration unit or value.
-	ErrorInvalidDuration
+	errorNone errorKind = iota
+	errorOverflow
+	errorInvalidDate
+	errorInvalidTime
+	errorInvalidDuration
 )
 
-// unitKind is the closed set of relative time/calendar units supported by natural grammars.
 type unitKind uint8
 
 const (
@@ -57,33 +46,24 @@ const (
 	unitYear
 )
 
-// Context provides the locale and civil reference date for natural language parsing.
-type Context struct {
-	// Locale is the BCP 47 tag string (e.g. "en", "zh-Hans", "ja", "fr").
-	Locale string
-	// RelativeTo is the reference instant's civil date carried in UTC.
-	RelativeTo time.Time
-}
-
-// Result holds the raw civil components extracted by a natural language parser.
-type Result struct {
-	Kind           Kind
-	Year           int
-	Month          time.Month
-	Day            int
-	Hour           int
-	Minute         int
-	Second         int
-	Nanosecond     int
-	DateOffsets    []int32
-	NeedsReference bool
-	DurNanos       int64
-	PeriodYears    int32
-	PeriodMonths   int32
-	PeriodDays     int32
-	ErrorKind      ErrorKind
-	ErrMessage     string
-	ErrHint        string
+type result struct {
+	kind           resultKind
+	year           int
+	month          time.Month
+	day            int
+	hour           int
+	minute         int
+	second         int
+	nanosecond     int
+	dateOffsets    []int32
+	needsReference bool
+	durNanos       int64
+	periodYears    int32
+	periodMonths   int32
+	periodDays     int32
+	errorKind      errorKind
+	errMessage     string
+	errHint        string
 }
 
 type dayEntry struct {
@@ -106,14 +86,34 @@ type amountRule struct {
 	allowSpace bool
 }
 
+type weekPrefix struct {
+	text   string
+	offset int
+}
+
+type weekdayEntry struct {
+	prefix string
+	wd     time.Weekday
+}
+
+type weekSpec struct {
+	prefixes    []weekPrefix
+	weekMarkers []string // optional marker between prefix and weekday (e.g. "周"/"週", "주")
+	allowSpace  bool
+	weekdays    []weekdayEntry
+	optSuffix   string // optional suffix after weekday stem (e.g. "日", "일")
+}
+
 type localeSpec struct {
 	prefixes   []string
 	caseFold   bool
 	relDays    []dayEntry
 	ambigDays  map[string][]int32
+	week       *weekSpec
 	parseDate  func(s string, base time.Time) (time.Time, string, bool)
-	parseClock func(rest string) (int, int, Result, bool)
-	parseExtra func(s string, base time.Time) (Result, bool)
+	parseClock func(rest string) (int, int, result, bool)
+	parseExtra func(s string, base time.Time) (result, bool)
+	parseCount func(s string) (int64, bool) // optional custom numeric parser for compact amounts (e.g. Chinese numerals)
 	units      map[string]unitKind
 	dualUnits  map[string]unitKind
 	dualFuture string
@@ -149,34 +149,92 @@ func lookupLocale(locale string) *localeSpec {
 	return nil
 }
 
-// SupportsLocale reports whether locale activates a supported natural grammar.
-func SupportsLocale(locale string) bool {
-	return lookupLocale(locale) != nil
+// matchesLocalePrefix matches BCP-47 locale against a 1- or 2-subtag prefix
+// (e.g. "en", "zh-Hans") ASCII case-insensitively on '-' boundaries.
+func matchesLocalePrefix(locale, prefix string) bool {
+	if len(locale) < len(prefix) {
+		return false
+	}
+	if !asciiEqualFold(locale[:len(prefix)], prefix) {
+		return false
+	}
+	if len(locale) == len(prefix) {
+		return true
+	}
+	return locale[len(prefix)] == '-' && len(locale) > len(prefix)+1
 }
 
-// Parse dispatches to the locale-appropriate grammar without ambient state.
-func Parse(input string, ctx Context) (Result, bool) {
-	input = strings.TrimSpace(input)
-	if input == "" || ctx.Locale == "" {
-		return Result{}, false
+// lowerInto lowers s into stack buffer buf when it fits, avoiding heap allocation
+// on short inputs when the lowered string does not escape.
+func lowerInto(s string, buf *[128]byte) string {
+	needsFold := false
+	isASCII := true
+	for i := range len(s) {
+		b := s[i]
+		if b >= utf8.RuneSelf {
+			isASCII = false
+			needsFold = true
+			break
+		}
+		if b >= 'A' && b <= 'Z' {
+			needsFold = true
+		}
 	}
-	spec := lookupLocale(ctx.Locale)
-	if spec == nil {
-		return Result{}, false
+	if !needsFold {
+		return s
 	}
-	return parseWithSpec(input, ctx, spec)
+	if isASCII && len(s) <= len(buf) {
+		for i := range len(s) {
+			b := s[i]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			buf[i] = b
+		}
+		return string(buf[:len(s)])
+	}
+	changed := false
+	n := 0
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		lr := unicode.ToLower(r)
+		if lr != r {
+			changed = true
+		}
+		lrLen := utf8.RuneLen(lr)
+		if lrLen < 0 || n+lrLen > len(buf) {
+			if !changed {
+				for j := i + size; j < len(s); {
+					r2, sz2 := utf8.DecodeRuneInString(s[j:])
+					if unicode.ToLower(r2) != r2 {
+						return strings.ToLower(s)
+					}
+					j += sz2
+				}
+				return s
+			}
+			return strings.ToLower(s)
+		}
+		n += utf8.EncodeRune(buf[n:], lr)
+		i += size
+	}
+	if !changed {
+		return s
+	}
+	return string(buf[:n])
 }
 
-func parseWithSpec(input string, ctx Context, spec *localeSpec) (Result, bool) {
+func parseWithSpec(input string, relativeTo time.Time, spec *localeSpec) (result, bool) {
+	var lowerBuf [128]byte
 	s := input
 	if spec.caseFold {
-		s = strings.ToLower(s)
+		s = lowerInto(s, &lowerBuf)
 	}
-	base := midnight(ctx.RelativeTo)
+	base := midnight(relativeTo)
 
 	if offsets, ok := spec.ambigDays[s]; ok {
 		r := dateResult(base)
-		r.DateOffsets = append([]int32(nil), offsets...)
+		r.dateOffsets = append([]int32(nil), offsets...)
 		return r, true
 	}
 
@@ -187,7 +245,7 @@ func parseWithSpec(input string, ctx Context, spec *localeSpec) (Result, bool) {
 		if spec.parseClock != nil {
 			hour, min, errRes, matched := spec.parseClock(rest)
 			if matched {
-				if errRes.Kind == KindInvalid {
+				if errRes.kind == kindInvalid {
 					return errRes, true
 				}
 				return datetimeAt(dateBase, hour, min), true
@@ -203,7 +261,7 @@ func parseWithSpec(input string, ctx Context, spec *localeSpec) (Result, bool) {
 			return r, true
 		}
 	}
-	return Result{}, false
+	return result{}, false
 }
 
 func parseDatePrefix(s string, base time.Time, spec *localeSpec) (time.Time, string, bool) {
@@ -220,13 +278,63 @@ func parseDatePrefix(s string, base time.Time, spec *localeSpec) (time.Time, str
 			return base.AddDate(0, 0, entry.offset), rest, true
 		}
 	}
+	if spec.week != nil {
+		if t, rest, ok := parseWeekSpec(s, base, spec.week); ok {
+			return t, rest, true
+		}
+	}
 	if spec.parseDate != nil {
 		return spec.parseDate(s, base)
 	}
 	return time.Time{}, "", false
 }
 
-func parseSpecAmount(s string, spec *localeSpec) (Result, bool) {
+func parseWeekSpec(s string, base time.Time, ws *weekSpec) (time.Time, string, bool) {
+	var weekOffset int
+	var rest string
+	matchedPrefix := false
+	for _, p := range ws.prefixes {
+		if after, ok := strings.CutPrefix(s, p.text); ok {
+			weekOffset = p.offset
+			rest = after
+			matchedPrefix = true
+			break
+		}
+	}
+	if !matchedPrefix {
+		return time.Time{}, "", false
+	}
+	if ws.allowSpace {
+		rest = skipSpaces(rest)
+	}
+	if len(ws.weekMarkers) > 0 {
+		matchedMarker := false
+		for _, m := range ws.weekMarkers {
+			if after, ok := strings.CutPrefix(rest, m); ok {
+				rest = after
+				matchedMarker = true
+				break
+			}
+		}
+		if !matchedMarker {
+			return time.Time{}, "", false
+		}
+		if ws.allowSpace {
+			rest = skipSpaces(rest)
+		}
+	}
+	for _, entry := range ws.weekdays {
+		if after, ok := strings.CutPrefix(rest, entry.prefix); ok {
+			if ws.optSuffix != "" {
+				after, _ = strings.CutPrefix(after, ws.optSuffix)
+			}
+			return calendarWeekDate(base, weekOffset, entry.wd), after, true
+		}
+	}
+	return time.Time{}, "", false
+}
+
+func parseSpecAmount(s string, spec *localeSpec) (result, bool) {
 	if len(spec.dualUnits) > 0 {
 		if r, ok := parseDualAmount(s, spec); ok {
 			return r, true
@@ -243,18 +351,18 @@ func parseSpecAmount(s string, spec *localeSpec) (Result, bool) {
 				return r, true
 			}
 		case amountCompact:
-			if r, ok := parseCompactAmount(s, rule.marker, rule.past, rule.allowSpace, spec.units); ok {
+			if r, ok := parseCompactAmount(s, rule.marker, rule.past, rule.allowSpace, spec.units, spec.parseCount); ok {
 				return r, true
 			}
 		}
 	}
-	return Result{}, false
+	return result{}, false
 }
 
-func parseDualAmount(s string, spec *localeSpec) (Result, bool) {
+func parseDualAmount(s string, spec *localeSpec) (result, bool) {
 	dir, rest := cutWord(s)
 	if rest == "" {
-		return Result{}, false
+		return result{}, false
 	}
 	var n int64
 	switch dir {
@@ -263,81 +371,114 @@ func parseDualAmount(s string, spec *localeSpec) (Result, bool) {
 	case spec.dualPast:
 		n = -2
 	default:
-		return Result{}, false
+		return result{}, false
 	}
 	word, tail := cutWord(rest)
 	if tail != "" {
-		return Result{}, false
+		return result{}, false
 	}
 	if u, ok := spec.dualUnits[word]; ok {
 		return relativeUnitResult(u, n), true
 	}
-	return Result{}, false
+	return result{}, false
 }
 
-func parsePrefixNumUnit(s, prefix string, past bool, units map[string]unitKind) (Result, bool) {
+func parsePrefixNumUnit(s, prefix string, past bool, units map[string]unitKind) (result, bool) {
 	rest, ok := cutWordsPrefix(s, prefix)
 	if !ok || rest == "" {
-		return Result{}, false
+		return result{}, false
 	}
 	numStr, rest := cutWord(rest)
 	unitWord, tail := cutWord(rest)
 	if tail != "" || !isASCIIDigits(numStr) {
-		return Result{}, false
+		return result{}, false
 	}
 	u, ok := units[unitWord]
 	if !ok {
-		return Result{}, false
+		return result{}, false
 	}
 	return relativeCountResult(numStr, past, u), true
 }
 
-func parseNumUnitSuffix(s, suffix string, past bool, units map[string]unitKind) (Result, bool) {
+func parseNumUnitSuffix(s, suffix string, past bool, units map[string]unitKind) (result, bool) {
 	numStr, rest := cutWord(s)
 	if !isASCIIDigits(numStr) || rest == "" {
-		return Result{}, false
+		return result{}, false
 	}
 	unitWord, rest := cutWord(rest)
 	if rest == "" {
-		return Result{}, false
+		return result{}, false
 	}
 	tailWord, extra := cutWord(rest)
 	if extra != "" || tailWord != suffix {
-		return Result{}, false
+		return result{}, false
 	}
 	u, ok := units[unitWord]
 	if !ok {
-		return Result{}, false
+		return result{}, false
 	}
 	return relativeCountResult(numStr, past, u), true
 }
 
-func parseCompactAmount(s, dir string, past, allowSpace bool, units map[string]unitKind) (Result, bool) {
+func parseCompactAmount(s, dir string, past, allowSpace bool, units map[string]unitKind, parseCount func(string) (int64, bool)) (result, bool) {
 	beforeDir, ok := strings.CutSuffix(s, dir)
 	if !ok {
-		return Result{}, false
+		return result{}, false
 	}
 	if allowSpace {
 		beforeDir = trimRightSpaces(beforeDir)
 	}
+	if parseCount != nil {
+		// Suffix-match longest unit name so non-ASCII numerals (e.g. "一百零一分钟") separate cleanly.
+		bestUnit := unitNone
+		bestLen := 0
+		numStr := ""
+		for unitText, u := range units {
+			if len(unitText) > bestLen {
+				if prefix, cut := strings.CutSuffix(beforeDir, unitText); cut {
+					bestLen = len(unitText)
+					bestUnit = u
+					numStr = prefix
+				}
+			}
+		}
+		if bestUnit == unitNone || numStr == "" {
+			return result{}, false
+		}
+		if allowSpace {
+			numStr = trimRightSpaces(numStr)
+		}
+		n, ok := parseCount(numStr)
+		if !ok {
+			if isASCIIDigits(numStr) {
+				return invalidResult(errorOverflow, "relative count overflows int64", "use a smaller count"), true
+			}
+			return result{}, false
+		}
+		if past {
+			n = -n
+		}
+		return relativeUnitResult(bestUnit, n), true
+	}
+
 	digits, rest := cutDigits(beforeDir)
 	if digits == "" {
-		return Result{}, false
+		return result{}, false
 	}
 	if allowSpace {
 		rest = skipSpaces(rest)
 	}
 	u, ok := units[rest]
 	if !ok {
-		return Result{}, false
+		return result{}, false
 	}
 	return relativeCountResult(digits, past, u), true
 }
 
-func relativeCountResult(digits string, past bool, u unitKind) Result {
+func relativeCountResult(digits string, past bool, u unitKind) result {
 	n, ok := parseRelativeCount(digits, past)
 	if !ok {
-		return invalidResult(ErrorOverflow, "relative count overflows int64", "use a smaller count")
+		return invalidResult(errorOverflow, "relative count overflows int64", "use a smaller count")
 	}
 	return relativeUnitResult(u, n)
 }
@@ -351,14 +492,6 @@ func parseRelativeCount(digits string, neg bool) (int64, bool) {
 		n = -n
 	}
 	return n, true
-}
-
-func matchesLocalePrefix(locale, prefix string) bool {
-	if locale == prefix {
-		return true
-	}
-	rest, ok := strings.CutPrefix(locale, prefix)
-	return ok && strings.HasPrefix(rest, "-")
 }
 
 func isASCIISpace(b byte) bool {
@@ -399,7 +532,6 @@ func cutWordsPrefix(s, prefix string) (string, bool) {
 		if got != want {
 			return "", false
 		}
-		// Ensure whitespace existed after the matched prefix word before the next token.
 		if remS == "" {
 			return "", false
 		}
@@ -471,56 +603,56 @@ func calendarWeekDate(base time.Time, weekOffset int, wd time.Weekday) time.Time
 	return thisWeekday(base, wd).AddDate(0, 0, weekOffset*7)
 }
 
-func dateResult(t time.Time) Result {
-	return Result{
-		Kind:           KindDate,
-		Year:           t.Year(),
-		Month:          t.Month(),
-		Day:            t.Day(),
-		NeedsReference: true,
+func dateResult(t time.Time) result {
+	return result{
+		kind:           kindDate,
+		year:           t.Year(),
+		month:          t.Month(),
+		day:            t.Day(),
+		needsReference: true,
 	}
 }
 
-func durationResult(nanos int64) Result {
-	return Result{
-		Kind:     KindDuration,
-		DurNanos: nanos,
+func durationResult(nanos int64) result {
+	return result{
+		kind:     kindDuration,
+		durNanos: nanos,
 	}
 }
 
-func periodResult(years, months, days int32) Result {
-	return Result{
-		Kind:         KindPeriod,
-		PeriodYears:  years,
-		PeriodMonths: months,
-		PeriodDays:   days,
+func periodResult(years, months, days int32) result {
+	return result{
+		kind:         kindPeriod,
+		periodYears:  years,
+		periodMonths: months,
+		periodDays:   days,
 	}
 }
 
-func invalidResult(kind ErrorKind, message, hint string) Result {
-	return Result{
-		Kind:       KindInvalid,
-		ErrorKind:  kind,
-		ErrMessage: message,
-		ErrHint:    hint,
+func invalidResult(kind errorKind, message, hint string) result {
+	return result{
+		kind:       kindInvalid,
+		errorKind:  kind,
+		errMessage: message,
+		errHint:    hint,
 	}
 }
 
-func invalidRelativeResult(kind ErrorKind, message, hint string) Result {
+func invalidRelativeResult(kind errorKind, message, hint string) result {
 	r := invalidResult(kind, message, hint)
-	r.NeedsReference = true
+	r.needsReference = true
 	return r
 }
 
-func datetimeAt(dateBase time.Time, hour, min int) Result {
-	return Result{
-		Kind:           KindDateTime,
-		Year:           dateBase.Year(),
-		Month:          dateBase.Month(),
-		Day:            dateBase.Day(),
-		Hour:           hour,
-		Minute:         min,
-		NeedsReference: true,
+func datetimeAt(dateBase time.Time, hour, min int) result {
+	return result{
+		kind:           kindDateTime,
+		year:           dateBase.Year(),
+		month:          dateBase.Month(),
+		day:            dateBase.Day(),
+		hour:           hour,
+		minute:         min,
+		needsReference: true,
 	}
 }
 
@@ -547,7 +679,7 @@ func applyHourPeriod(hour int, marker, amMark, pmMark string) (int, bool) {
 }
 
 // parseCJKClock parses Japanese ("の?[午前|午後]H時[M分]") or Korean ("\s*[오전|오후]\s*H시[\s*M분]") clocks.
-func parseCJKClock(rest, connector, amMark, pmMark, hourSep, minSep string, allowSpace bool) (hour, min int, errRes Result, ok bool) {
+func parseCJKClock(rest, connector, amMark, pmMark, hourSep, minSep string, allowSpace bool) (hour, min int, errRes result, ok bool) {
 	s := rest
 	if allowSpace {
 		s = skipSpaces(s)
@@ -568,11 +700,11 @@ func parseCJKClock(rest, connector, amMark, pmMark, hourSep, minSep string, allo
 	}
 	hourDigits, afterHour := cutDigits(s)
 	if len(hourDigits) < 1 || len(hourDigits) > 2 {
-		return 0, 0, Result{}, false
+		return 0, 0, result{}, false
 	}
 	afterSep, hasHourSep := strings.CutPrefix(afterHour, hourSep)
 	if !hasHourSep {
-		return 0, 0, Result{}, false
+		return 0, 0, result{}, false
 	}
 	min = 0
 	if afterSep != "" {
@@ -582,11 +714,11 @@ func parseCJKClock(rest, connector, amMark, pmMark, hourSep, minSep string, allo
 		}
 		minDigits, afterMin := cutDigits(rem)
 		if len(minDigits) < 1 || len(minDigits) > 2 {
-			return 0, 0, Result{}, false
+			return 0, 0, result{}, false
 		}
 		tail, hasMinSep := strings.CutPrefix(afterMin, minSep)
 		if !hasMinSep || tail != "" {
-			return 0, 0, Result{}, false
+			return 0, 0, result{}, false
 		}
 		min, _ = strconv.Atoi(minDigits)
 	}
@@ -594,43 +726,39 @@ func parseCJKClock(rest, connector, amMark, pmMark, hourSep, minSep string, allo
 	hour, validPeriod := applyHourPeriod(rawHour, marker, amMark, pmMark)
 	if !validPeriod || hour < 0 || hour > 23 {
 		return 0, 0, invalidRelativeResult(
-			ErrorInvalidTime,
+			errorInvalidTime,
 			fmt.Sprintf("invalid hour %d", rawHour),
 			fmt.Sprintf("use 0-12 with %s/%s, or 0-23 without a day-period marker", amMark, pmMark),
 		), true
 	}
 	if min < 0 || min > 59 {
 		return 0, 0, invalidRelativeResult(
-			ErrorInvalidTime,
+			errorInvalidTime,
 			fmt.Sprintf("invalid minute %d: must be 0-59", min),
 			"use minutes 0-59",
 		), true
 	}
-	return hour, min, Result{}, true
+	return hour, min, result{}, true
 }
 
-func relativeUnitResult(unit unitKind, n int64) Result {
+func relativeUnitResult(unit unitKind, n int64) result {
 	switch unit {
-	case unitDay:
-		return checkedPeriodDays(n)
+	case unitDay, unitMonth, unitYear:
+		return checkedPeriodComponent(unit, n)
 	case unitWeek:
 		days, ok := checkedMulInt64(n, 7)
 		if !ok {
-			return invalidResult(ErrorOverflow, "calendar week count overflows int32 days", "use a smaller week count")
+			return invalidResult(errorOverflow, "calendar week count overflows int32 days", "use a smaller week count")
 		}
-		return checkedPeriodDays(days)
-	case unitMonth:
-		return checkedPeriodMonths(n)
-	case unitYear:
-		return checkedPeriodYears(n)
+		return checkedPeriodComponent(unitDay, days)
 	case unitSecond, unitMinute, unitHour:
 		nanos, ok := checkedMulInt64(canonicalNanos(unit), n)
 		if !ok {
-			return invalidResult(ErrorOverflow, "duration overflows nanoseconds", "use a smaller duration")
+			return invalidResult(errorOverflow, "duration overflows nanoseconds", "use a smaller duration")
 		}
 		return durationResult(nanos)
 	default:
-		return invalidResult(ErrorInvalidDuration, "unknown relative unit", "use second, minute, hour, day, week, month, or year")
+		return invalidResult(errorInvalidDuration, "unknown relative unit", "use second, minute, hour, day, week, month, or year")
 	}
 }
 
@@ -647,25 +775,26 @@ func canonicalNanos(unit unitKind) int64 {
 	}
 }
 
-func checkedPeriodYears(n int64) Result {
+func checkedPeriodComponent(unit unitKind, n int64) result {
 	if n < math.MinInt32 || n > math.MaxInt32 {
-		return invalidResult(ErrorOverflow, "calendar year count overflows int32", "use a smaller year count")
+		switch unit {
+		case unitYear:
+			return invalidResult(errorOverflow, "calendar year count overflows int32", "use a smaller year count")
+		case unitMonth:
+			return invalidResult(errorOverflow, "calendar month count overflows int32", "use a smaller month count")
+		default:
+			return invalidResult(errorOverflow, "calendar day count overflows int32", "use a smaller day count")
+		}
 	}
-	return periodResult(int32(n), 0, 0)
-}
-
-func checkedPeriodMonths(n int64) Result {
-	if n < math.MinInt32 || n > math.MaxInt32 {
-		return invalidResult(ErrorOverflow, "calendar month count overflows int32", "use a smaller month count")
+	v := int32(n)
+	switch unit {
+	case unitYear:
+		return periodResult(v, 0, 0)
+	case unitMonth:
+		return periodResult(0, v, 0)
+	default:
+		return periodResult(0, 0, v)
 	}
-	return periodResult(0, int32(n), 0)
-}
-
-func checkedPeriodDays(n int64) Result {
-	if n < math.MinInt32 || n > math.MaxInt32 {
-		return invalidResult(ErrorOverflow, "calendar day count overflows int32", "use a smaller day count")
-	}
-	return periodResult(0, 0, int32(n))
 }
 
 func checkedMulInt64(a, b int64) (int64, bool) {

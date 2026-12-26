@@ -5,8 +5,8 @@ import (
 	"time"
 )
 
-func koCtx() Context {
-	return Context{
+func koCtx() testCtx {
+	return testCtx{
 		Locale:     "ko",
 		RelativeTo: time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC), // Monday
 	}
@@ -30,12 +30,12 @@ func TestKo_RelativeDate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDate {
-				t.Fatalf("Kind = %v, want KindDate", r.Kind)
+			if r.kind != kindDate {
+				t.Fatalf("resultKind = %v, want kindDate", r.kind)
 			}
 			if !equalCivil(r, tt.want) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.want)
@@ -62,12 +62,12 @@ func TestKo_WeekRelative(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDate {
-				t.Fatalf("Kind = %v, want KindDate", r.Kind)
+			if r.kind != kindDate {
+				t.Fatalf("resultKind = %v, want kindDate", r.kind)
 			}
 			if !equalCivil(r, tt.wantDate) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.wantDate)
@@ -95,12 +95,12 @@ func TestKo_DateTime(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDateTime {
-				t.Fatalf("Kind = %v, want KindDateTime", r.Kind)
+			if r.kind != kindDateTime {
+				t.Fatalf("resultKind = %v, want kindDateTime", r.kind)
 			}
 			if !equalCivil(r, tt.wantTime) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.wantTime)
@@ -124,15 +124,15 @@ func TestKo_Duration(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDuration {
-				t.Fatalf("Kind = %v, want KindDuration", r.Kind)
+			if r.kind != kindDuration {
+				t.Fatalf("resultKind = %v, want kindDuration", r.kind)
 			}
-			if r.DurNanos != tt.wantNanos {
-				t.Errorf("DurNanos = %d, want %d", r.DurNanos, tt.wantNanos)
+			if r.durNanos != tt.wantNanos {
+				t.Errorf("DurNanos = %d, want %d", r.durNanos, tt.wantNanos)
 			}
 		})
 	}
@@ -150,18 +150,18 @@ func TestKo_Period(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
 				t.Fatal("Parse returned ok=false")
 			}
-			if r.Kind != KindPeriod {
-				t.Fatalf("Kind = %v, want KindPeriod", r.Kind)
+			if r.kind != kindPeriod {
+				t.Fatalf("resultKind = %v, want kindPeriod", r.kind)
 			}
-			if r.PeriodYears != tt.wantYears {
-				t.Errorf("PeriodYears = %d, want %d", r.PeriodYears, tt.wantYears)
+			if r.periodYears != tt.wantYears {
+				t.Errorf("PeriodYears = %d, want %d", r.periodYears, tt.wantYears)
 			}
-			if r.PeriodDays != tt.wantDays {
-				t.Errorf("PeriodDays = %d, want %d", r.PeriodDays, tt.wantDays)
+			if r.periodDays != tt.wantDays {
+				t.Errorf("PeriodDays = %d, want %d", r.periodDays, tt.wantDays)
 			}
 		})
 	}
@@ -172,17 +172,17 @@ func TestKo_NonMatch(t *testing.T) {
 	tests := []string{"today", "今天", "2026-03-30", ""}
 	for _, input := range tests {
 		t.Run(input, func(t *testing.T) {
-			_, ok := Parse(input, ctx)
+			_, ok := parseGrammar(input, ctx)
 			if ok {
-				t.Errorf("Parse(%q) returned ok=true, want false", input)
+				t.Errorf("parseGrammar(%q) returned ok=true, want false", input)
 			}
 		})
 	}
 }
 
 func TestKo_NonKoLocale(t *testing.T) {
-	ctx := Context{Locale: "en", RelativeTo: time.Now()}
-	_, ok := Parse("오늘", ctx)
+	ctx := testCtx{Locale: "en", RelativeTo: time.Now()}
+	_, ok := parseGrammar("오늘", ctx)
 	if ok {
 		t.Error("ko parser should not handle 'en' locale")
 	}
@@ -207,12 +207,12 @@ func TestKo_WeekRelative_AdditionalWeekdays(t *testing.T) {
 		t.Run(tt.input, func(t *testing.T) {
 			t.Parallel()
 
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDate {
-				t.Fatalf("Kind = %v, want KindDate", r.Kind)
+			if r.kind != kindDate {
+				t.Fatalf("resultKind = %v, want kindDate", r.kind)
 			}
 			if !equalCivil(r, tt.wantDate) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.wantDate)

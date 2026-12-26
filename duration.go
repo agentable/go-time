@@ -1,16 +1,9 @@
 package gotime
 
 import (
-	"errors"
-	"fmt"
-	"strings"
+	"strconv"
 	"time"
-
-	"encoding/json/v2"
 )
-
-// errInvalidISO8601Duration is returned when an ISO 8601 duration string cannot be parsed.
-var errInvalidISO8601Duration = errors.New("invalid ISO 8601 duration")
 
 // Duration represents an exact elapsed time with nanosecond precision.
 // It is a defined type with time.Duration as its underlying type, so const arithmetic works:
@@ -70,181 +63,87 @@ func (d Duration) Abs() Duration {
 	return Duration(time.Duration(d).Abs())
 }
 
-// String returns d in the same format as time.Duration.String() ("1h30m0s",
-// "500ms"). Identical to stdlib so round-trip with time.Duration is exact and
-// callers can rely on a single well-known Stringer contract.
-func (d Duration) String() string { return time.Duration(d).String() }
-
-// ISO8601 returns the ISO 8601 duration string, e.g. "PT1H30M", "-PT30M", "PT0S".
-// Sub-second precision uses fractional seconds.
-func (d Duration) ISO8601() string {
+// String returns the canonical ISO 8601 duration string, e.g. "PT1H30M",
+// "-PT30M", "PT0S". Sub-second precision uses fractional seconds.
+// For Go's stdlib formatting ("1h30m0s"), call d.Std().String().
+func (d Duration) String() string {
 	if d == 0 {
 		return "PT0S"
 	}
-	c := d.Decompose()
-	h, m, s := c.Hours, c.Minutes, c.Seconds
-	ns := c.Milliseconds*1_000_000 + c.Microseconds*1_000 + c.Nanoseconds
-	neg := d < 0
-	if neg {
-		h, m, s, ns = -h, -m, -s, -ns
+	var buf [32]byte
+	return string(appendDuration(buf[:0], d))
+}
+
+func appendDuration(dst []byte, d Duration) []byte {
+	if d == 0 {
+		return append(dst, "PT0S"...)
 	}
-	var b strings.Builder
-	if neg {
-		b.WriteByte('-')
+	var u uint64
+	if d < 0 {
+		dst = append(dst, '-', 'P', 'T')
+		u = uint64(-d)
+	} else {
+		dst = append(dst, 'P', 'T')
+		u = uint64(d)
 	}
-	b.WriteString("PT")
+	h := u / uint64(Hour)
+	u %= uint64(Hour)
+	m := u / uint64(Minute)
+	u %= uint64(Minute)
+	s := u / uint64(Second)
+	ns := int(u % uint64(Second))
 	if h > 0 {
-		fmt.Fprintf(&b, "%dH", h)
+		dst = strconv.AppendUint(dst, h, 10)
+		dst = append(dst, 'H')
 	}
 	if m > 0 {
-		fmt.Fprintf(&b, "%dM", m)
+		dst = strconv.AppendUint(dst, m, 10)
+		dst = append(dst, 'M')
 	}
 	if s > 0 || ns > 0 {
-		if ns == 0 {
-			fmt.Fprintf(&b, "%dS", s)
-		} else {
-			var fracBuf [9]byte
-			fmt.Fprintf(&b, "%d.%sS", s, appendTrimmedNanos(fracBuf[:0], int(ns)))
+		dst = strconv.AppendUint(dst, s, 10)
+		if ns > 0 {
+			dst = append(dst, '.')
+			dst = appendTrimmedNanos(dst, ns)
 		}
+		dst = append(dst, 'S')
 	}
-	return b.String()
+	return dst
 }
 
-// scanWireDuration scans (-?)PT(\d+H)?(\d+M)?(\d+(\.\d+)?S)? without regexes.
-func scanWireDuration(s string) (neg bool, h, m, sec string, ok bool) {
-	if rest, cut := strings.CutPrefix(s, "-"); cut {
-		neg = true
-		s = rest
-	}
-	s, ok = strings.CutPrefix(s, "PT")
-	if !ok || s == "" {
-		return false, "", "", "", false
-	}
-	i := 0
-	// Optional H
-	if dStart := i; i < len(s) && isASCIIDigit(s[i]) {
-		for i < len(s) && isASCIIDigit(s[i]) {
-			i++
-		}
-		if i < len(s) && s[i] == 'H' {
-			h = s[dStart:i]
-			i++
-		} else {
-			i = dStart
-		}
-	}
-	// Optional M
-	if dStart := i; i < len(s) && isASCIIDigit(s[i]) {
-		for i < len(s) && isASCIIDigit(s[i]) {
-			i++
-		}
-		if i < len(s) && s[i] == 'M' {
-			m = s[dStart:i]
-			i++
-		} else {
-			i = dStart
-		}
-	}
-	// Optional S (with optional decimal point)
-	if i < len(s) {
-		sStart := i
-		if !isASCIIDigit(s[i]) {
-			return false, "", "", "", false
-		}
-		for i < len(s) && isASCIIDigit(s[i]) {
-			i++
-		}
-		if i < len(s) && s[i] == '.' {
-			i++
-			fracStart := i
-			for i < len(s) && isASCIIDigit(s[i]) {
-				i++
-			}
-			if i == fracStart {
-				return false, "", "", "", false
-			}
-		}
-		if i != len(s)-1 || s[i] != 'S' {
-			return false, "", "", "", false
-		}
-		sec = s[sStart:i]
-		i++
-	}
-	if i != len(s) || (h == "" && m == "" && sec == "") {
-		return false, "", "", "", false
-	}
-	return neg, h, m, sec, true
+// AppendText appends the canonical ISO 8601 duration encoding of d to b.
+func (d Duration) AppendText(b []byte) ([]byte, error) {
+	return appendDuration(b, d), nil
 }
 
-// parseISO8601Duration parses the subset of ISO 8601 duration strings produced by ISO8601().
-func parseISO8601Duration(s string) (Duration, error) {
-	neg, h, m, sec, ok := scanWireDuration(s)
+// MarshalText encodes d as canonical ISO 8601 duration text.
+func (d Duration) MarshalText() ([]byte, error) {
+	return d.AppendText(make([]byte, 0, 32))
+}
+
+// UnmarshalText decodes d from ISO 8601 clock duration text and replaces d only
+// after validation succeeds. Callers must not read or write the same receiver concurrently.
+func (d *Duration) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return emptyTextError("duration")
+	}
+	s := string(text)
+	span, ok := scanISO8601Span(s, isoSpanWireDuration)
 	if !ok {
-		return 0, fmt.Errorf("duration %q: %w", s, errInvalidISO8601Duration)
+		return newTimeError(
+			ErrInvalidDuration,
+			"duration value is not a valid ISO 8601 clock duration",
+			s,
+			"use an ISO 8601 clock duration such as PT1H30M",
+		)
 	}
-	d, name, err := accumulateClockDuration(neg, h, m, sec)
-	if err != nil {
-		if name != "" {
-			return 0, fmt.Errorf("duration %s component: %w: %w", name, errInvalidISO8601Duration, err)
-		}
-		return 0, fmt.Errorf("duration %q overflows nanoseconds: %w: %w", s, errInvalidISO8601Duration, err)
-	}
-	return d, nil
-}
-
-// Decompose breaks d into renderable slots: Hours, Minutes, Seconds,
-// Milliseconds, Microseconds, and Nanoseconds. Days/Months/Years are not
-// extracted — Duration is exact wall-clock-free time, and elevating 24h to
-// "1 day" presumes a calendar relationship the type does not carry. Callers
-// can roll Hours into Days themselves if desired.
-//
-// The sign of d is preserved across every non-zero slot; for example
-// (-2*Hour - 30*Minute).Decompose() yields Hours=-2, Minutes=-30.
-func (d Duration) Decompose() DurationComponents {
-	// Go's integer / and % truncate toward zero, so each slot inherits the
-	// sign of d without an explicit negation pass.
-	ns := int64(d)
-	h := ns / int64(time.Hour)
-	ns %= int64(time.Hour)
-	m := ns / int64(time.Minute)
-	ns %= int64(time.Minute)
-	s := ns / int64(time.Second)
-	ns %= int64(time.Second)
-	ms := ns / 1_000_000
-	ns %= 1_000_000
-	us := ns / 1_000
-	ns %= 1_000
-	return DurationComponents{
-		Hours:        h,
-		Minutes:      m,
-		Seconds:      s,
-		Milliseconds: ms,
-		Microseconds: us,
-		Nanoseconds:  ns,
-	}
-}
-
-// MarshalJSON encodes the duration as a JSON string.
-// The ISO 8601 string is the single source of truth; callers that need
-// structured slots can run d.Decompose() at the call site.
-func (d Duration) MarshalJSON() ([]byte, error) {
-	return json.Marshal(d.ISO8601())
-}
-
-// UnmarshalJSON decodes the duration from a JSON string
-// and replaces d. Callers must not read or write the same receiver concurrently.
-func (d *Duration) UnmarshalJSON(b []byte) error {
-	value, err := unmarshalJSONString(b, "duration")
-	if err != nil {
-		return err
-	}
-	parsed, err := parseISO8601Duration(value)
+	parsed, _, err := accumulateClockDuration(span.neg, span.h, span.min, span.s)
 	if err != nil {
 		return newTimeErrorWithCause(
 			ErrInvalidDuration,
 			err,
-			"duration iso is not a valid exact duration",
-			value,
+			"duration value is not a valid exact duration",
+			s,
 			"use an ISO 8601 clock duration such as PT1H30M",
 		)
 	}

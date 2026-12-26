@@ -33,7 +33,7 @@ func TestParseDurationPrecisionAndRange(t *testing.T) {
 			continue
 		}
 		var detail *TimeError
-		if d != 0 || r.Status() != StatusInvalid || !errors.Is(r.Error, tc.err) || !errors.Is(err, tc.err) || !errors.As(err, &detail) || detail.Hint == "" {
+		if d != 0 || r.Status() != StatusInvalid || !errors.Is(r.Err(), tc.err) || !errors.Is(err, tc.err) || !errors.As(err, &detail) || detail.Hint == "" {
 			t.Errorf("%s: status=%s error=%v", tc.input, r.Status(), err)
 		}
 		if errors.Is(tc.err, ErrInvalidDuration) && errors.Is(err, ErrOverflow) {
@@ -57,7 +57,7 @@ func TestParse_Duration(t *testing.T) {
 		t.Run(tt.input, func(t *testing.T) {
 			r := Parse(tt.input)
 			if r.Status() != StatusResolved {
-				t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+				t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 			}
 			if r.Kind() != KindDuration {
 				t.Fatalf("kind = %v, want KindDuration", r.Kind())
@@ -111,8 +111,8 @@ func TestParse_MixedISO_Rejected(t *testing.T) {
 			if r.Status() != StatusInvalid {
 				t.Fatalf("status = %v, want Invalid for mixed ISO input", r.Status())
 			}
-			if r.Error.Code != CodeInvalidFormat {
-				t.Errorf("error code = %q, want %q", r.Error.Code, CodeInvalidFormat)
+			if r.Err().Code != CodeInvalidFormat {
+				t.Errorf("error code = %q, want %q", r.Err().Code, CodeInvalidFormat)
 			}
 		})
 	}
@@ -126,8 +126,8 @@ func TestParse_Duration_Invalid(t *testing.T) {
 			if r.Status() != StatusInvalid {
 				t.Fatalf("status = %v, want Invalid", r.Status())
 			}
-			if r.Error.Code != CodeInvalidFormat {
-				t.Errorf("error code = %q, want %q", r.Error.Code, CodeInvalidFormat)
+			if r.Err().Code != CodeInvalidFormat {
+				t.Errorf("error code = %q, want %q", r.Err().Code, CodeInvalidFormat)
 			}
 		})
 	}
@@ -137,11 +137,11 @@ func TestParsePeriodRejectsIncompleteTimeSection(t *testing.T) {
 	for _, input := range []string{"P1DT", "P1YT", "-P2WT", "P+1Y-2MT", " P1DT ", "P", "PT", "P1DT1H"} {
 		t.Run(input, func(t *testing.T) {
 			r := Parse(input)
-			if r.Status() != StatusInvalid || !errors.Is(r.Error, ErrInvalidFormat) {
-				t.Errorf("Parse(%q): status=%s error=%v, want Invalid and ErrInvalidFormat", input, r.Status(), r.Error)
+			if r.Status() != StatusInvalid || !errors.Is(r.Err(), ErrInvalidFormat) {
+				t.Errorf("Parse(%q): status=%s error=%v, want Invalid and ErrInvalidFormat", input, r.Status(), r.Err())
 			}
-			if r.Input != input || r.Error == nil || r.Error.Input != input || r.Error.Hint == "" {
-				t.Errorf("Parse(%q): input=%q detail=%+v, want original input and actionable error", input, r.Input, r.Error)
+			if r.Input() != input || r.Err() == nil || r.Err().Input != input || r.Err().Hint == "" {
+				t.Errorf("Parse(%q): input=%q detail=%+v, want original input and actionable error", input, r.Input(), r.Err())
 			}
 			p, err := ParsePeriod(input)
 			if p != (Period{}) || !errors.Is(err, ErrInvalidFormat) {
@@ -197,8 +197,8 @@ func TestParse_Duration_RejectsExponentSeconds(t *testing.T) {
 			if r.Status() != StatusInvalid {
 				t.Fatalf("Parse(%q).Status = %v, want Invalid", input, r.Status())
 			}
-			if r.Error.Code != CodeInvalidFormat {
-				t.Errorf("Parse(%q).Error.Code = %q, want %q", input, r.Error.Code, CodeInvalidFormat)
+			if r.Err().Code != CodeInvalidFormat {
+				t.Errorf("Parse(%q).Error.Code = %q, want %q", input, r.Err().Code, CodeInvalidFormat)
 			}
 
 			_, err := ParseDuration(input)
@@ -221,8 +221,8 @@ func TestParse_Duration_Overflow(t *testing.T) {
 			if r.Status() != StatusInvalid {
 				t.Fatalf("status = %v, want Invalid", r.Status())
 			}
-			if r.Error.Code != CodeOverflow {
-				t.Errorf("error code = %q, want %q", r.Error.Code, CodeOverflow)
+			if r.Err().Code != CodeOverflow {
+				t.Errorf("error code = %q, want %q", r.Err().Code, CodeOverflow)
 			}
 		})
 	}
@@ -235,8 +235,8 @@ func TestParse_Period_Overflow(t *testing.T) {
 			if r.Status() != StatusInvalid {
 				t.Fatalf("status = %v, want Invalid", r.Status())
 			}
-			if r.Error == nil || !errors.Is(r.Error, ErrOverflow) || r.Error.Code != CodeOverflow {
-				t.Errorf("error = %v, want ErrOverflow with code %q", r.Error, CodeOverflow)
+			if r.Err() == nil || !errors.Is(r.Err(), ErrOverflow) || r.Err().Code != CodeOverflow {
+				t.Errorf("error = %v, want ErrOverflow with code %q", r.Err(), CodeOverflow)
 			}
 		})
 	}
@@ -262,11 +262,11 @@ func TestParse_Period_RejectsLeadingAndComponentSigns(t *testing.T) {
 			t.Parallel()
 
 			r := Parse(input)
-			if r.Status() != StatusInvalid || r.Error == nil {
+			if r.Status() != StatusInvalid || r.Err() == nil {
 				t.Fatalf("Parse(%q) = %#v, want invalid result", input, r)
 			}
-			if !errors.Is(r.Error, ErrInvalidPeriod) {
-				t.Fatalf("Parse(%q) error = %v, want ErrInvalidPeriod", input, r.Error)
+			if !errors.Is(r.Err(), ErrInvalidPeriod) {
+				t.Fatalf("Parse(%q) error = %v, want ErrInvalidPeriod", input, r.Err())
 			}
 			if _, err := ParsePeriod(input); !errors.Is(err, ErrInvalidPeriod) {
 				t.Fatalf("ParsePeriod(%q) error = %v, want ErrInvalidPeriod", input, err)

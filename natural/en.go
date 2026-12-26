@@ -46,15 +46,16 @@ func parseEnWeekPrefix(s string, base time.Time) (time.Time, string, bool) {
 	if mod != "next" && mod != "this" && mod != "last" {
 		return time.Time{}, "", false
 	}
-	wdWord, tail := cutWord(rest)
-	wd, ok := enWeekdayName(wdWord)
+	// Find weekday word directly so we preserve any trailing whitespace slice without allocating.
+	i := 0
+	for i < len(rest) && !isASCIISpace(rest[i]) {
+		i++
+	}
+	wd, ok := enWeekdayName(rest[:i])
 	if !ok {
 		return time.Time{}, "", false
 	}
-	// Preserve a leading space marker in tail so parseEnClock knows whitespace separated date & "at".
-	if tail != "" {
-		tail = " " + tail
-	}
+	tail := rest[i:]
 	switch mod {
 	case "next":
 		return nextWeekday(base, wd), tail, true
@@ -65,40 +66,40 @@ func parseEnWeekPrefix(s string, base time.Time) (time.Time, string, bool) {
 	}
 }
 
-func parseEnClock(rest string) (int, int, Result, bool) {
+func parseEnClock(rest string) (int, int, result, bool) {
 	if rest == "" || !isASCIISpace(rest[0]) {
-		return 0, 0, Result{}, false
+		return 0, 0, result{}, false
 	}
 	atWord, rem := cutWord(rest)
 	if atWord != "at" || rem == "" {
-		return 0, 0, Result{}, false
+		return 0, 0, result{}, false
 	}
 	hourDigits, rem := cutDigits(rem)
 	if len(hourDigits) < 1 || len(hourDigits) > 2 {
-		return 0, 0, Result{}, false
+		return 0, 0, result{}, false
 	}
 	min := 0
 	if afterColon, hasColon := strings.CutPrefix(rem, ":"); hasColon {
 		minDigits, afterMin := cutDigits(afterColon)
 		if len(minDigits) != 2 {
-			return 0, 0, Result{}, false
+			return 0, 0, result{}, false
 		}
 		min, _ = strconv.Atoi(minDigits)
 		rem = afterMin
 	}
 	rem = skipSpaces(rem)
 	if rem != "am" && rem != "pm" {
-		return 0, 0, Result{}, false
+		return 0, 0, result{}, false
 	}
 	rawHour, _ := strconv.Atoi(hourDigits)
 	if rawHour < 1 || rawHour > 12 {
-		return 0, 0, invalidRelativeResult(ErrorInvalidTime, "AM/PM hour must be between 1 and 12", "use 12am for midnight or 12pm for noon"), true
+		return 0, 0, invalidRelativeResult(errorInvalidTime, "AM/PM hour must be between 1 and 12", "use 12am for midnight or 12pm for noon"), true
 	}
 	if min < 0 || min > 59 {
-		return 0, 0, invalidRelativeResult(ErrorInvalidTime, fmt.Sprintf("invalid minute %d: must be 0-59", min), "use minutes 0-59"), true
+		return 0, 0, invalidRelativeResult(errorInvalidTime, fmt.Sprintf("invalid minute %d: must be 0-59", min), "use minutes 0-59"), true
 	}
 	hour, _ := applyHourPeriod(rawHour, rem, "am", "pm")
-	return hour, min, Result{}, true
+	return hour, min, result{}, true
 }
 
 func enWeekdayName(name string) (time.Weekday, bool) {

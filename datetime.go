@@ -1,83 +1,65 @@
 package gotime
 
 import (
-	"fmt"
+	"encoding/json/jsontext"
 	"time"
-
-	"encoding/json/v2"
 )
 
 // DateTime is a date and time in a specific timezone.
-// It is the "human-readable" view of a moment.
+// It pairs an absolute Instant with an immutable Zone rule snapshot.
 type DateTime struct {
-	t    time.Time // in zone.Location()
-	zone Zone
+	instant Instant
+	zone    Zone
 }
 
 // NewDateTime creates a DateTime from a Date, clock Time, and Zone.
 func NewDateTime(d Date, t Time, z Zone) (DateTime, error) {
-	if msg := validateDateComponents(d.year, int(d.month), d.day); msg != "" {
-		return DateTime{}, newTimeError(
-			ErrInvalidDate,
-			msg,
-			d.String(),
-			"construct Date with NewDate before combining it into a DateTime",
-		)
-	}
-	if msg := validateTimeComponents(t.hour, t.minute, t.second, t.nanosecond); msg != "" {
-		return DateTime{}, newTimeError(
-			ErrInvalidTime,
-			msg,
-			t.String(),
-			"construct Time with NewTime or NewTimeNanos before combining it into a DateTime",
-		)
-	}
 	return NewLocalDateTime(d, t).resolveValidated(z).Only()
 }
 
-// DateTimeFromTime creates a DateTime from a stdlib time.Time and a Zone.
+// DateTimeFromStd creates a DateTime from a stdlib time.Time and a Zone.
 // It returns ErrOverflow when projection into z produces a year outside 0000..9999.
-func DateTimeFromTime(t time.Time, z Zone) (DateTime, error) {
+func DateTimeFromStd(t time.Time, z Zone) (DateTime, error) {
 	z = normalizeZone(z)
 	projected := t.In(z.Location())
-	if _, err := DateFromTime(projected); err != nil {
+	if _, err := DateFromStd(projected); err != nil {
 		return DateTime{}, err
 	}
-	return dateTimeFromTimeTrusted(projected, z), nil
+	return DateTime{instant: InstantFromStd(projected), zone: z}, nil
 }
 
 func dateTimeFromTimeTrusted(t time.Time, z Zone) DateTime {
 	z = normalizeZone(z)
-	return DateTime{t: t.In(z.Location()), zone: z}
+	return DateTime{instant: InstantFromStd(t), zone: z}
 }
 
 // Date returns the calendar date component of dt.
-func (dt DateTime) Date() Date { return dateFromTimeTrusted(dt.t) }
+func (dt DateTime) Date() Date { return dateFromTimeTrusted(dt.Std()) }
 
-// Clock returns the clock time component of dt.
-func (dt DateTime) Clock() Time { return TimeFromTime(dt.t) }
+// Time returns the clock time component of dt.
+func (dt DateTime) Time() Time { return TimeFromStd(dt.Std()) }
 
 // Std returns the underlying time.Time in dt's zone. Use this to bridge
 // dt to any API expecting a stdlib time.Time (e.g. a formatter).
-func (dt DateTime) Std() time.Time { return dt.t }
+func (dt DateTime) Std() time.Time { return dt.instant.Std().In(dt.zone.Location()) }
 
 // Zone returns the timezone of dt.
 func (dt DateTime) Zone() Zone { return dt.zone }
 
 // Instant converts dt to an absolute UTC Instant.
-func (dt DateTime) Instant() Instant { return InstantFromTime(dt.t) }
+func (dt DateTime) Instant() Instant { return dt.instant }
 
 // In converts dt to the same absolute moment expressed in zone z.
 // It returns ErrOverflow when the projected year is outside 0000..9999.
 func (dt DateTime) In(z Zone) (DateTime, error) {
-	return DateTimeFromTime(dt.t, z)
+	return DateTimeFromStd(dt.instant.Std(), z)
 }
 
 // Add returns a new DateTime advanced by d using exact (nanosecond) arithmetic.
 // To move back, pass a negative Duration: dt.Add(-30 * gotime.Minute).
 // It returns ErrOverflow when the result leaves the supported civil year domain.
 func (dt DateTime) Add(d Duration) (DateTime, error) {
-	next, err := dt.Instant().Add(d)
+	next, err := dt.instant.Add(d)
 	if err != nil {
 		return DateTime{}, err
 	}
@@ -87,93 +69,176 @@ func (dt DateTime) Add(d Duration) (DateTime, error) {
 // AddPeriod advances dt by p using calendar arithmetic and resolves the target
 // local time in the same zone. Gaps and overlaps remain explicit in the result.
 func (dt DateTime) AddPeriod(p Period) (LocalResolution, error) {
-	targetDate, err := dt.Date().Add(p)
+	std := dt.Std()
+	targetDate, err := dateFromTimeTrusted(std).Add(p)
 	if err != nil {
 		return LocalResolution{}, err
 	}
-	return NewLocalDateTime(targetDate, dt.Clock()).Resolve(dt.zone), nil
+	return NewLocalDateTime(targetDate, TimeFromStd(std)).Resolve(dt.zone), nil
 }
 
 // Sub returns the Duration from other to dt.
 // Use Add for arithmetic — there is no Sub(Duration) form.
 // It returns ErrOverflow when the exact difference does not fit Duration.
 func (dt DateTime) Sub(other DateTime) (Duration, error) {
-	return dt.Instant().Sub(other.Instant())
+	return dt.instant.Sub(other.instant)
 }
 
 // Before reports whether dt is before other.
-func (dt DateTime) Before(other DateTime) bool { return dt.t.Before(other.t) }
+func (dt DateTime) Before(other DateTime) bool { return dt.instant.Before(other.instant) }
 
 // After reports whether dt is after other.
-func (dt DateTime) After(other DateTime) bool { return dt.t.After(other.t) }
+func (dt DateTime) After(other DateTime) bool { return dt.instant.After(other.instant) }
 
 // Equal reports whether dt and other represent the same absolute moment.
-func (dt DateTime) Equal(other DateTime) bool { return dt.t.Equal(other.t) }
+func (dt DateTime) Equal(other DateTime) bool { return dt.instant.Equal(other.instant) }
 
 // Compare returns -1 if dt < other, 0 if equal, 1 if dt > other.
-func (dt DateTime) Compare(other DateTime) int { return dt.t.Compare(other.t) }
+func (dt DateTime) Compare(other DateTime) int { return dt.instant.Compare(other.instant) }
 
 // IsZero reports whether dt is the zero value.
-func (dt DateTime) IsZero() bool { return dt.t.IsZero() && dt.zone.IsZero() }
+func (dt DateTime) IsZero() bool { return dt.instant.IsZero() && dt.zone.IsZero() }
 
 // String returns the RFC3339Nano string with zone offset.
 func (dt DateTime) String() string {
-	return dt.t.Format(time.RFC3339Nano)
+	return dt.Std().Format(time.RFC3339Nano)
 }
 
-// MarshalJSON encodes dt as {"instant":"<RFC3339Nano UTC>","zone":"<IANA id>"}.
-func (dt DateTime) MarshalJSON() ([]byte, error) {
+// MarshalJSONTo encodes dt as {"instant":"<RFC3339Nano UTC>","zone":"<IANA id>"}.
+func (dt DateTime) MarshalJSONTo(enc *jsontext.Encoder) error {
 	z := normalizeZone(dt.zone)
 	zoneID, err := z.wireID()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	projected, err := DateTimeFromTime(dt.t, z)
+	projected, err := DateTimeFromStd(dt.instant.Std(), z)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	instant, err := projected.Instant().wireISO()
-	if err != nil {
-		return nil, err
+	if err := projected.instant.validateWire(); err != nil {
+		return err
 	}
-	return json.Marshal(struct {
-		Instant string `json:"instant"`
-		Zone    string `json:"zone"`
-	}{
-		Instant: instant,
-		Zone:    zoneID,
-	})
+	var buf [30]byte
+	instantText := string(appendInstant(buf[:0], projected.instant))
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String("instant")); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String(instantText)); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String("zone")); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String(zoneID)); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
 }
 
-// UnmarshalJSON decodes dt from {"instant":"<RFC3339Nano UTC>","zone":"<IANA id>"}
-// and replaces dt. Callers must not read or write the same receiver concurrently.
-func (dt *DateTime) UnmarshalJSON(b []byte) error {
-	var wire struct {
-		Instant string `json:"instant"`
-		Zone    string `json:"zone"`
+// UnmarshalJSONFrom decodes dt from {"instant":"<RFC3339Nano UTC>","zone":"<IANA id>"}
+// and replaces dt only after validation succeeds. JSON null resets dt to its zero value.
+// Callers must not read or write the same receiver concurrently.
+func (dt *DateTime) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	switch dec.PeekKind() {
+	case 0:
+		_, err := dec.ReadToken()
+		return err
+	case 'n':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		*dt = DateTime{}
+		return nil
+	case '{':
+	default:
+		if err := dec.SkipValue(); err != nil {
+			return err
+		}
+		return newTimeError(
+			ErrInvalidFormat,
+			"datetime JSON must be an object",
+			"",
+			"provide {\"instant\":\"<RFC3339Nano UTC>\",\"zone\":\"<IANA id>\"}",
+		)
 	}
-	if err := unmarshalJSONWire(b, &wire); err != nil {
+	if _, err := dec.ReadToken(); err != nil {
 		return err
 	}
-	if err := requireJSONString("datetime", "instant", wire.Instant); err != nil {
+	var instantText, zoneText string
+	var seenInstant, seenZone bool
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		key := keyTok.String()
+		valKind := dec.PeekKind()
+		if valKind == 0 {
+			_, err := dec.ReadToken()
+			return err
+		}
+		if key != "instant" && key != "zone" {
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+			return newTimeError(ErrInvalidFormat, "unknown field in datetime JSON", "", "provide only instant and zone fields")
+		}
+		if valKind != '"' {
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+			return newTimeError(
+				ErrInvalidFormat,
+				"datetime field value must be a JSON string",
+				"",
+				"provide string values for instant and zone",
+			)
+		}
+		valTok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		switch key {
+		case "instant":
+			if seenInstant {
+				return newTimeError(ErrInvalidFormat, "duplicate instant field in datetime JSON", "", "include instant at most once")
+			}
+			seenInstant = true
+			instantText = valTok.String()
+		case "zone":
+			if seenZone {
+				return newTimeError(ErrInvalidFormat, "duplicate zone field in datetime JSON", "", "include zone at most once")
+			}
+			seenZone = true
+			zoneText = valTok.String()
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
 		return err
 	}
-	if err := requireJSONString("datetime", "zone", wire.Zone); err != nil {
-		return err
+	if !seenInstant || instantText == "" {
+		return newTimeError(ErrInvalidFormat, "datetime instant is required", "", "include a non-empty instant field in datetime JSON")
 	}
-	instant, err := parseJSONInstant(wire.Instant)
+	if !seenZone || zoneText == "" {
+		return newTimeError(ErrInvalidFormat, "datetime zone is required", "", "include a non-empty zone field in datetime JSON")
+	}
+	instant, err := parseWireInstant(instantText)
 	if err != nil {
-		return err
+		return attachStringInput(err, instantText)
 	}
-	if canonical := instant.String(); wire.Instant != canonical {
+	var canonicalBuf [30]byte
+	if string(appendInstant(canonicalBuf[:0], instant)) != instantText {
 		return newTimeError(
 			ErrInvalidFormat,
 			"datetime instant is not canonical UTC",
-			wire.Instant,
-			fmt.Sprintf("use %q for this instant", canonical),
+			instantText,
+			"use canonical UTC RFC3339Nano ending in Z without trailing fractional zeros",
 		)
 	}
-	z, err := LoadZone(wire.Zone)
+	z, err := LoadZone(zoneText)
 	if err != nil {
 		return err
 	}

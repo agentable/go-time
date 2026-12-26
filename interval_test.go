@@ -9,8 +9,8 @@ import (
 )
 
 var (
-	ivStart = UnixNanos(0)
-	ivEnd   = UnixNanos((9 * Hour).Nanoseconds())
+	ivStart = UnixNano(0)
+	ivEnd   = UnixNano((9 * Hour).Nanoseconds())
 )
 
 func mustInterval(t *testing.T, start, end Instant) Interval {
@@ -107,8 +107,8 @@ func TestInterval_Length(t *testing.T) {
 func TestInterval_LengthRejectsOverflowWithoutInvalidatingInterval(t *testing.T) {
 	t.Parallel()
 
-	start := InstantFromTime(time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC))
-	end := InstantFromTime(time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC))
+	start := InstantFromStd(time.Date(1, time.January, 1, 0, 0, 0, 0, time.UTC))
+	end := InstantFromStd(time.Date(9999, time.December, 31, 23, 59, 59, 0, time.UTC))
 	iv := mustInterval(t, start, end)
 
 	_, err := iv.Length()
@@ -132,7 +132,7 @@ func TestInterval_Contains_HalfOpen(t *testing.T) {
 		t.Error("Should NOT contain end (half-open: end is exclusive)")
 	}
 	// Middle
-	mid := UnixNanos((4 * Hour).Nanoseconds())
+	mid := UnixNano((4 * Hour).Nanoseconds())
 	if !iv.Contains(mid) {
 		t.Error("Should contain midpoint")
 	}
@@ -142,7 +142,7 @@ func TestInterval_Contains_HalfOpen(t *testing.T) {
 		t.Error("Should contain instant just before end")
 	}
 	// Before start
-	before := UnixNanos(-1)
+	before := UnixNano(-1)
 	if iv.Contains(before) {
 		t.Error("Should not contain instant before start")
 	}
@@ -272,65 +272,6 @@ func TestInterval_Shift(t *testing.T) {
 	}
 }
 
-func TestInterval_Expand(t *testing.T) {
-	iv := mustInterval(t, ivStart, ivEnd)
-	expanded, err := iv.Expand((15 * Minute), (15 * Minute))
-	if err != nil {
-		t.Fatalf("Expand() error = %v", err)
-	}
-	if !expanded.Start().Equal(mustInstantAdd(t, ivStart, (-15 * Minute))) {
-		t.Errorf("Expand Start = %v, want %v", expanded.Start(), mustInstantAdd(t, ivStart, (-15*Minute)))
-	}
-	if !expanded.End().Equal(mustInstantAdd(t, ivEnd, (15 * Minute))) {
-		t.Errorf("Expand End = %v, want %v", expanded.End(), mustInstantAdd(t, ivEnd, (15*Minute)))
-	}
-}
-
-func TestInterval_Expand_ZeroPreservesInterval(t *testing.T) {
-	iv := mustInterval(t, ivStart, ivEnd)
-
-	expanded, err := iv.Expand(0, 0)
-	if err != nil {
-		t.Fatalf("Expand(0, 0) error = %v", err)
-	}
-	if !expanded.Start().Equal(ivStart) {
-		t.Errorf("Expand(0, 0).Start() = %v, want %v", expanded.Start(), ivStart)
-	}
-	if !expanded.End().Equal(ivEnd) {
-		t.Errorf("Expand(0, 0).End() = %v, want %v", expanded.End(), ivEnd)
-	}
-}
-
-func TestInterval_Expand_RejectsNegativeInputs(t *testing.T) {
-	iv := mustInterval(t, ivStart, ivEnd)
-
-	tests := []struct {
-		name   string
-		before Duration
-		after  Duration
-	}{
-		{name: "negative before", before: -1 * Minute, after: 0},
-		{name: "negative after", before: 0, after: -1 * Minute},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := iv.Expand(tc.before, tc.after)
-			if !errors.Is(err, ErrInvalidDuration) {
-				t.Errorf("Expand(%v, %v) error = %v, want ErrInvalidDuration", tc.before, tc.after, err)
-			}
-		})
-	}
-}
-
-func TestInterval_Expand_RejectsShrinkPastZero(t *testing.T) {
-	iv := mustInterval(t, ivStart, ivEnd)
-
-	_, err := iv.Expand(-5*Hour, -5*Hour)
-	if !errors.Is(err, ErrInvalidDuration) {
-		t.Errorf("Expand(-5h, -5h) error = %v, want ErrInvalidDuration", err)
-	}
-}
-
 func TestInterval_String(t *testing.T) {
 	iv := mustInterval(t, ivStart, ivEnd)
 	s := iv.String()
@@ -447,7 +388,7 @@ func TestIntervalEmptyRelations(t *testing.T) {
 func TestIntervalRejectsSaturatedArithmetic(t *testing.T) {
 	t.Parallel()
 	upper := mustUnixSeconds(t, 9223371974719179007)
-	lower := InstantFromTime(time.Unix(9223371974719179008, 0))
+	lower := InstantFromStd(time.Unix(9223371974719179008, 0))
 	for _, makeInterval := range []func() (Interval, error){
 		func() (Interval, error) { return NewIntervalStartingAt(upper, Second) },
 		func() (Interval, error) { return NewIntervalEndingAt(lower, Second) },
@@ -456,14 +397,14 @@ func TestIntervalRejectsSaturatedArithmetic(t *testing.T) {
 			if err != nil {
 				return iv, err
 			}
-			return iv.Expand(0, Second)
+			return iv.Shift(Second)
 		},
 		func() (Interval, error) {
 			iv, err := NewInterval(lower, lower)
 			if err != nil {
 				return iv, err
 			}
-			return iv.Expand(Second, 0)
+			return iv.Shift(-Second)
 		},
 	} {
 		got, err := makeInterval()

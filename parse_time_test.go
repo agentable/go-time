@@ -68,8 +68,8 @@ func TestParse_Time_Invalid(t *testing.T) {
 	if r.Status() != StatusInvalid {
 		t.Fatalf("status = %v, want Invalid", r.Status())
 	}
-	if r.Error.Code != CodeInvalidTime {
-		t.Errorf("error code = %q, want %q", r.Error.Code, CodeInvalidTime)
+	if r.Err().Code != CodeInvalidTime {
+		t.Errorf("error code = %q, want %q", r.Err().Code, CodeInvalidTime)
 	}
 
 	_, err := ParseTime("3:60pm")
@@ -80,8 +80,8 @@ func TestParse_Time_Invalid(t *testing.T) {
 	if !ok || !strings.Contains(te.Hint, "minutes") {
 		t.Errorf("ParseTime(3:60pm) hint = %q, want hint mentioning minutes/seconds", te.Hint)
 	}
-	if _, err := ParseTime("3:30\npm"); !errors.Is(err, ErrUnparseable) {
-		t.Errorf("ParseTime(3:30\\npm) error = %v, want ErrUnparseable", err)
+	if _, err := ParseTime("3:30\npm"); !errors.Is(err, ErrInvalidFormat) {
+		t.Errorf("ParseTime(3:30\\npm) error = %v, want ErrInvalidFormat", err)
 	}
 }
 
@@ -99,8 +99,8 @@ func TestParseTimeNanosecondRoundTrip(t *testing.T) {
 	}
 	r := Parse("12:30:45.1234567891")
 	clock, ok := r.Time()
-	if !ok || clock.Nanosecond() != 123456789 || !hasWarning(r.Warnings, WarnTruncatedPrecision) {
-		t.Errorf("truncation: %v %v", clock, r.Error)
+	if !ok || clock.Nanosecond() != 123456789 || !hasWarning(r.Warnings(), WarnTruncatedPrecision) {
+		t.Errorf("truncation: %v %v", clock, r.Err())
 	}
 	for _, input := range []string{"12:30.5", "12:30:45.1pm", "12:30:45."} {
 		if Parse(input).Status() != StatusInvalid {

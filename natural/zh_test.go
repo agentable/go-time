@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-// zhCtx returns a Context with a fixed civil reference (2026-03-30 Monday).
-func zhCtx(locale string) Context {
-	return Context{
+// zhCtx returns a testCtx with a fixed civil reference (2026-03-30 Monday).
+func zhCtx(locale string) testCtx {
+	return testCtx{
 		Locale:     locale,
 		RelativeTo: time.Date(2026, 3, 30, 12, 0, 0, 0, time.UTC),
 	}
@@ -32,12 +32,12 @@ func TestZh_RelativeDate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDate {
-				t.Fatalf("Kind = %v, want KindDate", r.Kind)
+			if r.kind != kindDate {
+				t.Fatalf("resultKind = %v, want kindDate", r.kind)
 			}
 			if !equalCivil(r, tt.want) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.want)
@@ -74,12 +74,12 @@ func TestZh_WeekRelative(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDate {
-				t.Fatalf("Kind = %v, want KindDate", r.Kind)
+			if r.kind != kindDate {
+				t.Fatalf("resultKind = %v, want kindDate", r.kind)
 			}
 			if !equalCivil(r, tt.wantDate) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.wantDate)
@@ -91,13 +91,13 @@ func TestZh_WeekRelative(t *testing.T) {
 func TestZh_MonthRelative(t *testing.T) {
 	ctx := zhCtx("zh-Hans")
 	for _, input := range []string{"下个月", "下個月", "上个月", "上個月"} {
-		r, ok := Parse(input, ctx)
-		if !ok || r.Kind != KindInvalid || r.ErrorKind != ErrorInvalidDate || !r.NeedsReference || r.ErrHint == "" {
+		r, ok := parseGrammar(input, ctx)
+		if !ok || r.kind != kindInvalid || r.errorKind != errorInvalidDate || !r.needsReference || r.errHint == "" {
 			t.Errorf("%s: %+v, recognized=%v", input, r, ok)
 		}
 	}
-	r, ok := Parse("本月底", ctx)
-	if !ok || r.Kind != KindDate || r.Year != 2026 || r.Month != time.March || r.Day != 31 {
+	r, ok := parseGrammar("本月底", ctx)
+	if !ok || r.kind != kindDate || r.year != 2026 || r.month != time.March || r.day != 31 {
 		t.Errorf("month end: %+v, recognized=%v", r, ok)
 	}
 }
@@ -128,12 +128,12 @@ func TestZh_DateTime(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDateTime {
-				t.Fatalf("Kind = %v, want KindDateTime", r.Kind)
+			if r.kind != kindDateTime {
+				t.Fatalf("resultKind = %v, want kindDateTime", r.kind)
 			}
 			if !equalCivil(r, tt.wantTime) {
 				t.Errorf("Time = %v, want %v", civilTime(r), tt.wantTime)
@@ -175,15 +175,15 @@ func TestZh_Duration(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
-			r, ok := Parse(tt.input, ctx)
+			r, ok := parseGrammar(tt.input, ctx)
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false", tt.input)
+				t.Fatalf("parseGrammar(%q) returned ok=false", tt.input)
 			}
-			if r.Kind != KindDuration {
-				t.Fatalf("Kind = %v, want KindDuration", r.Kind)
+			if r.kind != kindDuration {
+				t.Fatalf("resultKind = %v, want kindDuration", r.kind)
 			}
-			if r.DurNanos != tt.wantNanos {
-				t.Errorf("DurNanos = %d, want %d", r.DurNanos, tt.wantNanos)
+			if r.durNanos != tt.wantNanos {
+				t.Errorf("DurNanos = %d, want %d", r.durNanos, tt.wantNanos)
 			}
 		})
 	}
@@ -208,8 +208,8 @@ func TestZh_InvalidNumericComposition(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			t.Parallel()
 
-			if r, ok := Parse(input, zhCtx("zh-Hans")); ok {
-				t.Fatalf("Parse(%q) = %#v, true; want no match", input, r)
+			if r, ok := parseGrammar(input, zhCtx("zh-Hans")); ok {
+				t.Fatalf("parseGrammar(%q) = %#v, true; want no match", input, r)
 			}
 		})
 	}
@@ -227,15 +227,15 @@ func TestZh_Overflow(t *testing.T) {
 		t.Run(input, func(t *testing.T) {
 			t.Parallel()
 
-			r, ok := Parse(input, zhCtx("zh-Hans"))
+			r, ok := parseGrammar(input, zhCtx("zh-Hans"))
 			if !ok {
-				t.Fatalf("Parse(%q) returned ok=false, want recognized overflow", input)
+				t.Fatalf("parseGrammar(%q) returned ok=false, want recognized overflow", input)
 			}
-			if r.Kind != KindInvalid || r.ErrorKind != ErrorOverflow {
-				t.Fatalf("Parse(%q) = %#v, want ErrorOverflow", input, r)
+			if r.kind != kindInvalid || r.errorKind != errorOverflow {
+				t.Fatalf("parseGrammar(%q) = %#v, want errorOverflow", input, r)
 			}
-			if r.ErrHint == "" {
-				t.Fatalf("Parse(%q).ErrHint is empty", input)
+			if r.errHint == "" {
+				t.Fatalf("parseGrammar(%q).errHint is empty", input)
 			}
 		})
 	}
@@ -253,15 +253,15 @@ func TestZh_Period(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.input, func(t *testing.T) {
-			r, ok := Parse(tc.input, ctx)
+			r, ok := parseGrammar(tc.input, ctx)
 			if !ok {
 				t.Fatal("Parse returned ok=false")
 			}
-			if r.Kind != KindPeriod {
-				t.Fatalf("Kind = %v, want KindPeriod", r.Kind)
+			if r.kind != kindPeriod {
+				t.Fatalf("resultKind = %v, want kindPeriod", r.kind)
 			}
-			if r.PeriodDays != tc.wantDays || r.PeriodMonths != tc.wantMonths {
-				t.Errorf("period days/months = %d/%d, want %d/%d", r.PeriodDays, r.PeriodMonths, tc.wantDays, tc.wantMonths)
+			if r.periodDays != tc.wantDays || r.periodMonths != tc.wantMonths {
+				t.Errorf("period days/months = %d/%d, want %d/%d", r.periodDays, r.periodMonths, tc.wantDays, tc.wantMonths)
 			}
 		})
 	}
@@ -277,17 +277,17 @@ func TestZh_NonMatch(t *testing.T) {
 	}
 	for _, input := range tests {
 		t.Run(input, func(t *testing.T) {
-			_, ok := Parse(input, ctx)
+			_, ok := parseGrammar(input, ctx)
 			if ok {
-				t.Errorf("Parse(%q) returned ok=true, want false", input)
+				t.Errorf("parseGrammar(%q) returned ok=true, want false", input)
 			}
 		})
 	}
 }
 
 func TestZh_NonZhLocale(t *testing.T) {
-	ctx := Context{Locale: "en", RelativeTo: time.Now()}
-	_, ok := Parse("今天", ctx)
+	ctx := testCtx{Locale: "en", RelativeTo: time.Now()}
+	_, ok := parseGrammar("今天", ctx)
 	if ok {
 		t.Error("zh parser should not handle 'en' locale")
 	}

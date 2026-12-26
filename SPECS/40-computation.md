@@ -1,56 +1,54 @@
 # Computation
 
-Use Duration to add signed elapsed nanoseconds and Period to move a calendar
-date. These operations use different types and entry points. An exact
-24-hour step and the same local clock reading on the following calendar
-day can land at different instants across a DST transition.
+Use `Duration` to add signed elapsed nanoseconds and `Period` to move a
+calendar date. These operations use distinct types and entry points: an exact
+24-hour step (`24 * Hour`) and a calendar day step (`Days(1)`) can land at
+different instants across a DST transition.
 
 ## Exact arithmetic
 
-`Instant.Add` checks the runtime `time.Time` range. `DateTime.Add` also checks
-the civil year in the held zone. Both return a zero result and
-`ErrOverflow` when the exact result cannot be represented. Zero duration
-has identity semantics. The endpoints of the duration range remain valid
-when the result fits.
+`Instant.Add` checks the full `int64` second range matching `time.Time`.
+`DateTime.Add` also checks that the projected civil year in the held zone stays
+within `0000..9999`. Both return a zero value and `ErrOverflow` on overflow.
 
-`Instant.Sub`, `DateTime.Sub`, and `Interval.Length` return elapsed duration
-or `ErrOverflow`. Long intervals retain their endpoints even when the
-length overflows. `Duration.Abs()` follows stdlib saturation of
-`MinInt64` to `MaxInt64`.
+`Instant.Sub`, `DateTime.Sub`, and `Interval.Length` return exact elapsed
+`Duration` or `ErrOverflow`. Long intervals retain their endpoints even when
+their length exceeds `Duration`. `Duration.Abs()` matches stdlib saturation of
+`math.MinInt64` to `math.MaxInt64`.
 
 ## Calendar arithmetic
 
-`Date.Add` and `DateTime.AddPeriod` clamp the day to the destination month's
-last day when applying months or years. For example, adding one month to
-January 31 yields February 28 in a nonleap year. An invalid Date matches
-`ErrInvalidDate`. Arithmetic beyond the civil year range matches
+`Date.Add` and `DateTime.AddPeriod` apply years and months with end-of-month
+clamping (e.g., January 31 + 1 month → February 28 in a non-leap year) before
+adding calendar days. Arithmetic leaving years `0000..9999` returns
 `ErrOverflow`.
 
-`DateTime.AddPeriod` preserves local clock fields and resolves the resulting
-civil value using the original zone. The result carries gap or fold state
-when applicable. `Date.DaysUntil` returns a signed count of calendar-day
-boundaries and validates both dates. Calendar decompositions and balancing
-between years, months, and days belong to callers.
+`DateTime.AddPeriod` preserves wall-clock `Time()` and resolves the target
+`LocalDateTime` in the original zone, returning a `LocalResolution` whose gap
+or fold state remains explicit.
 
-`Period.Add`, `Sub`, `Negate`, and `Abs` check each signed `int32` component.
-Period text preserves the full signed component domain.
+`Date.DaysUntil(other)` is total and error-free, returning the signed number of
+calendar-day boundaries from `d` to `other`. Calendar queries (`Weekday`,
+`YearDay`, `ISOWeek`, `DaysInMonth`, `IsLeapYear`) are total O(1) integer
+operations.
+
+`Period.Add`, `Sub`, `Negate`, and `Abs` check each signed `int32` component
+and return `ErrOverflow` on overflow.
 
 ## Ordering and intervals
 
-`Compare` returns -1, 0, or 1. Instant and DateTime order by timeline point,
-Date by calendar day, Time by local clock fields, and LocalDateTime
-lexicographically by civil Date then Time. Use standard-library selection
-helpers with these comparators. `Interval.IsEmpty` tests `[t, t)` without
-overflowing on long intervals, and `Interval.Equal` compares endpoints.
+`Compare` returns `-1`, `0`, or `1`: `Instant` and `DateTime` order by timeline
+point, `Date` by calendar day, `Time` by local clock reading, and
+`LocalDateTime` lexicographically by `Date` then `Time`.
 
 | Operation | Contract |
 | --- | --- |
-| Construction | Start is inclusive and end is exclusive. Equality is a valid empty interval. End before start matches `ErrIntervalReversed`. |
-| Length construction and expansion | Duration inputs must be nonnegative. Checked endpoint overflow propagates. |
-| Contains and overlap | Empty intervals contain no time. Touching endpoints do not overlap. |
-| Adjacency and intersection | Adjacency compares an end against the other start. Intersection returns a nonempty overlap and `true` when one exists. |
-| Union | A gap matches `ErrIntervalsDisjoint`. An empty anchor inside or at a boundary can join the other interval. Two empty intervals join only at identical anchors. |
-| Shift and bridges | `Shift` moves both endpoints by the exact signed duration. `StdRange` returns the UTC standard-library endpoints. |
+| Construction (`NewInterval`, `NewIntervalStartingAt`, `NewIntervalEndingAt`) | Half-open `[start, end)`. Equal endpoints form a valid empty interval. `end < start` returns `ErrIntervalReversed`; negative lengths return `ErrInvalidDuration`; endpoint overflow propagates `ErrOverflow`. |
+| `IsEmpty`, `Equal` | `IsEmpty` tests `[t, t)` without overflowing on long intervals; `Equal` compares endpoints. |
+| `Contains`, `Overlaps` | Empty intervals contain no instant; touching `[a, b)` and `[b, c)` do not overlap. |
+| `Adjacent`, `Intersect` | `Adjacent` checks `iv.end == other.start` or vice versa. `Intersect` returns the non-empty overlap and `true`, or `(Interval{}, false)`. |
+| `Union` | Overlapping, adjacent, or contained empty intervals combine into `[min(start), max(end))`. A gap returns `ErrIntervalsDisjoint`. |
+| `Shift`, `StdRange` | `Shift(d)` shifts both endpoints by exact signed `d` with overflow checks. `StdRange` bridges both UTC endpoints to `time.Time`. |
 
-Interval owns no iteration cadence. The [formatting contract](30-formatting.md)
-owns output projection.
+Interval owns no iteration cadence; output projection belongs to
+[formatting](30-formatting.md).

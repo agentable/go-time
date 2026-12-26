@@ -8,26 +8,24 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"encoding/json/v2"
-
 	ianazone "github.com/agentable/go-time/internal/zone"
 )
 
-var utcZone = Zone{id: "UTC"}
-
-// UTC is the named UTC value. Treat it as read-only; assigning to it does not
-// configure package defaults or change zero-Zone semantics.
-var UTC = utcZone
-
 // Zone holds a named, immutable timezone rule snapshot.
+// The zero Zone has UTC value semantics across ID, String, Equal, Location,
+// and wire encoding.
 type Zone struct {
-	id     string
-	rules  *ianazone.Rules
-	custom bool
+	rules *ianazone.Rules
+}
+
+// UTC returns the immutable named UTC Zone.
+func UTC() Zone {
+	return Zone{rules: ianazone.UTCRules}
 }
 
 // LoadZone loads a Zone using an exact IANA name from the bundled rule archive.
-// Host sources may override its rules, but cannot introduce additional names.
+// Host sources may override its rules on first load, but cannot introduce
+// additional names. Named zones are cached per process as immutable snapshots.
 func LoadZone(id string) (Zone, error) {
 	if id == "" || id == "Local" {
 		return Zone{}, newTimeError(
@@ -42,12 +40,12 @@ func LoadZone(id string) (Zone, error) {
 		return Zone{}, newTimeErrorWithCause(
 			ErrInvalidZone,
 			err,
-			fmt.Sprintf("unknown time zone: %s", id),
+			"unknown time zone",
 			id,
 			"use IANA zone ids like Asia/Tokyo; call gotime.Zones() for the generated IANA catalog",
 		)
 	}
-	return Zone{id: id, rules: rules}, nil
+	return Zone{rules: rules}, nil
 }
 
 // MustLoadZone is like LoadZone but panics if id is invalid.
@@ -62,10 +60,7 @@ func MustLoadZone(id string) Zone {
 
 // ID returns the timezone identifier, which alone does not identify its rules.
 func (z Zone) ID() string {
-	if z.IsZero() {
-		return "UTC"
-	}
-	return z.id
+	return z.rules.ID()
 }
 
 // Location returns the underlying *time.Location for stdlib interop.
@@ -76,7 +71,7 @@ func (z Zone) Location() *time.Location {
 
 func normalizeZone(z Zone) Zone {
 	if z.IsZero() {
-		return utcZone
+		return UTC()
 	}
 	return z
 }
@@ -87,40 +82,37 @@ func (z Zone) String() string { return z.ID() }
 // Equal compares the identifier, rule source kind, and exact TZif snapshot.
 // It does not prove semantic equivalence between differently encoded rules.
 func (z Zone) Equal(other Zone) bool {
-	return z.ID() == other.ID() && z.custom == other.custom && z.rules.Equal(other.rules)
+	return z.rules.Equal(other.rules)
 }
 
 // IsZero reports whether z is the Go zero value.
-func (z Zone) IsZero() bool { return z.id == "" && z.rules == nil }
+func (z Zone) IsZero() bool { return z.rules == nil }
 
-// MarshalJSON encodes the zone as a JSON string.
-// The output is deterministic and never depends on time.Now().
-func (z Zone) MarshalJSON() ([]byte, error) {
+// AppendText appends the canonical IANA zone identifier to b.
+// Custom zones loaded from raw TZif data cannot be encoded and return ErrInvalidZone.
+func (z Zone) AppendText(b []byte) ([]byte, error) {
 	id, err := normalizeZone(z).wireID()
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(id)
+	return append(b, id...), nil
+}
+
+// MarshalText encodes the zone identifier as text.
+// The output is deterministic and never depends on time.Now().
+func (z Zone) MarshalText() ([]byte, error) {
+	return z.AppendText(nil)
 }
 
 func (z Zone) wireID() (string, error) {
-	if z.custom {
-		return "", newTimeError(ErrInvalidZone, "JSON cannot preserve custom timezone rules", z.ID(), "retain the original rule data, or explicitly convert a DateTime to UTC")
+	if z.rules.Custom() {
+		return "", newTimeError(ErrInvalidZone, "text encoding cannot preserve custom timezone rules", z.ID(), "retain the original rule data, or explicitly convert a DateTime to UTC")
 	}
-	id := z.ID()
-	if isReservedOffsetLabel(id) {
-		return "", newTimeError(
-			ErrInvalidZone,
-			"fixed UTC offsets are not IANA zones",
-			id,
-			"represent numeric offsets as instant syntax, not as zone identity",
-		)
-	}
-	return id, nil
+	return z.ID(), nil
 }
 
-// isReservedOffsetLabel reports whether id is a reserved numeric UTC offset
-// label (Z, ±H, ±HH, ±HHMM, ±H:MM, ±HH:MM, ±H:MM:SS, ±HH:MM:SS, or UTC±...).
+// isReservedOffsetLabel reports whether id has the shape of a reserved numeric
+// UTC offset label (Z, ±H, ±HH, ±HHMM, ±H:MM, ±HH:MM, ±H:MM:SS, ±HH:MM:SS, or UTC±...).
 func isReservedOffsetLabel(id string) bool {
 	if id == "Z" || id == "z" {
 		return true
@@ -135,45 +127,32 @@ func isReservedOffsetLabel(id string) bool {
 	rest = rest[1:]
 	switch len(rest) {
 	case 1: // H
-		return rest[0] >= '0' && rest[0] <= '9'
+		return isASCIIDigit(rest[0])
 	case 2: // HH
-		h, ok := parseTwoDigits(rest[0], rest[1])
-		return ok && h <= 23
+		return isASCIIDigit(rest[0]) && isASCIIDigit(rest[1])
 	case 4: // HHMM or H:MM
 		if rest[1] == ':' {
-			h := int(rest[0] - '0')
-			m, ok := parseTwoDigits(rest[2], rest[3])
-			return rest[0] >= '0' && rest[0] <= '9' && ok && h <= 23 && m <= 59
+			return isASCIIDigit(rest[0]) && allASCIIDigits(rest[2:4])
 		}
-		h, okH := parseTwoDigits(rest[0], rest[1])
-		m, okM := parseTwoDigits(rest[2], rest[3])
-		return okH && okM && h <= 23 && m <= 59
+		return allASCIIDigits(rest)
 	case 5: // HH:MM
-		h, okH := parseTwoDigits(rest[0], rest[1])
-		m, okM := parseTwoDigits(rest[3], rest[4])
-		return rest[2] == ':' && okH && okM && h <= 23 && m <= 59
+		return rest[2] == ':' && allASCIIDigits(rest[0:2]) && allASCIIDigits(rest[3:5])
 	case 7: // H:MM:SS
-		m, okM := parseTwoDigits(rest[2], rest[3])
-		s, okS := parseTwoDigits(rest[5], rest[6])
-		return rest[1] == ':' && rest[4] == ':' && rest[0] >= '0' && rest[0] <= '9' && okM && okS && m <= 59 && s <= 59
+		return rest[1] == ':' && rest[4] == ':' && isASCIIDigit(rest[0]) && allASCIIDigits(rest[2:4]) && allASCIIDigits(rest[5:7])
 	case 8: // HH:MM:SS
-		h, okH := parseTwoDigits(rest[0], rest[1])
-		m, okM := parseTwoDigits(rest[3], rest[4])
-		s, okS := parseTwoDigits(rest[6], rest[7])
-		return rest[2] == ':' && rest[5] == ':' && okH && okM && okS && h <= 23 && m <= 59 && s <= 59
+		return rest[2] == ':' && rest[5] == ':' && allASCIIDigits(rest[0:2]) && allASCIIDigits(rest[3:5]) && allASCIIDigits(rest[6:8])
 	default:
 		return false
 	}
 }
 
-// UnmarshalJSON decodes the zone from a JSON string
-// and replaces z. Callers must not read or write the same receiver concurrently.
-func (z *Zone) UnmarshalJSON(b []byte) error {
-	value, err := unmarshalJSONString(b, "zone")
-	if err != nil {
-		return err
+// UnmarshalText decodes the zone from an exact IANA identifier and replaces z
+// only after validation succeeds. Callers must not read or write the same receiver concurrently.
+func (z *Zone) UnmarshalText(text []byte) error {
+	if len(text) == 0 {
+		return emptyTextError("zone")
 	}
-	loaded, err := LoadZone(value)
+	loaded, err := LoadZone(string(text))
 	if err != nil {
 		return err
 	}
@@ -182,10 +161,10 @@ func (z *Zone) UnmarshalJSON(b []byte) error {
 }
 
 // ResolveZone resolves a timezone identifier by trying exact IANA names,
-// case-insensitive IANA matches, and Windows timezone names.
-// Legacy IANA aliases such as "US/Eastern" are handled by the IANA rule sources.
+// ASCII case-insensitive IANA matches, and ASCII case-insensitive Windows
+// timezone names.
 func ResolveZone(id string) (Zone, error) {
-	if id == "" || id == "Local" {
+	if id == "" || strings.EqualFold(id, "Local") {
 		return Zone{}, newTimeError(
 			ErrInvalidZone,
 			"zone id must be an explicit IANA identity",
@@ -193,12 +172,12 @@ func ResolveZone(id string) (Zone, error) {
 			"provide a non-empty IANA id or Windows zone name",
 		)
 	}
-	if canonical, rules, ok := ianazone.ResolveLocation(id); ok {
-		return Zone{id: canonical, rules: rules}, nil
+	if _, rules, ok := ianazone.ResolveLocation(id); ok {
+		return Zone{rules: rules}, nil
 	}
 	return Zone{}, newTimeError(
 		ErrInvalidZone,
-		fmt.Sprintf("cannot resolve timezone: %s", id),
+		"cannot resolve timezone",
 		id,
 		"use a canonical IANA id (e.g. Asia/Tokyo); call gotime.Zones() for the generated IANA catalog",
 	)
@@ -216,20 +195,20 @@ func ZoneCatalogVersion() string {
 	return ianazone.CatalogVersion
 }
 
-// LoadZoneFromTZData loads an isolated rule snapshot from caller-supplied TZif
-// data, limited to 10 MiB. It does not register the identifier for named lookup.
-// The identifier must be nonblank UTF-8 without control characters and cannot
-// be UTC, Local, or a numeric offset. The data must not change during the call;
-// subsequent changes do not affect the returned Zone. Custom zones and their
-// DateTimes cannot use the IANA-only JSON format and return ErrInvalidZone.
+// LoadZoneFromTZData loads an isolated, uncached rule snapshot from
+// caller-supplied TZif data, limited to 10 MiB. It does not register the
+// identifier for named lookup. The identifier must be nonblank UTF-8 without
+// leading/trailing whitespace or control characters and cannot be UTC, Local,
+// or a numeric offset. Custom zones and their DateTimes cannot use the
+// IANA-only JSON format and return ErrInvalidZone.
 func LoadZoneFromTZData(id string, data []byte) (Zone, error) {
-	if strings.TrimSpace(id) == "" || !utf8.ValidString(id) || strings.ContainsFunc(id, unicode.IsControl) ||
-		id == "UTC" || id == "Local" || isReservedOffsetLabel(id) {
-		return Zone{}, newTimeError(ErrInvalidZone, "invalid custom timezone identifier", id, "use a nonblank name without controls, distinct from UTC, Local, and numeric offsets")
+	if id == "" || strings.TrimSpace(id) != id || !utf8.ValidString(id) || strings.ContainsFunc(id, unicode.IsControl) ||
+		strings.EqualFold(id, "UTC") || strings.EqualFold(id, "Local") || isReservedOffsetLabel(id) {
+		return Zone{}, newTimeError(ErrInvalidZone, "invalid custom timezone identifier", id, "use a nonblank name without leading/trailing whitespace or controls, distinct from UTC, Local, and numeric offsets")
 	}
 	rules, err := ianazone.LoadData(id, data)
 	if err != nil {
 		return Zone{}, newTimeErrorWithCause(ErrInvalidZone, err, "cannot load TZif rules", id, "supply valid TZif data")
 	}
-	return Zone{id: id, rules: rules, custom: true}, nil
+	return Zone{rules: rules}, nil
 }

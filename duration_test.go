@@ -117,7 +117,7 @@ func TestDuration_AbsMinimumMatchesStdlib(t *testing.T) {
 	}
 }
 
-func TestDuration_ISO8601(t *testing.T) {
+func TestDuration_String(t *testing.T) {
 	tests := []struct {
 		d    Duration
 		want string
@@ -134,95 +134,13 @@ func TestDuration_ISO8601(t *testing.T) {
 		{-30 * Minute, "-PT30M"},
 		{-Nanosecond, "-PT0.000000001S"},
 		{2*Hour + 15*Minute, "PT2H15M"},
+		{Duration(math.MinInt64), "-PT2562047H47M16.854775808S"},
+		{Duration(math.MaxInt64), "PT2562047H47M16.854775807S"},
 	}
 	for _, tc := range tests {
-		if got := tc.d.ISO8601(); got != tc.want {
-			t.Errorf("(%v).ISO8601() = %q, want %q", tc.d, got, tc.want)
+		if got := tc.d.String(); got != tc.want {
+			t.Errorf("(%d).String() = %q, want %q", int64(tc.d), got, tc.want)
 		}
-	}
-}
-
-func TestDuration_ISO8601Minimum(t *testing.T) {
-	t.Parallel()
-
-	const want = "-PT2562047H47M16.854775808S"
-	if got := Duration(math.MinInt64).ISO8601(); got != want {
-		t.Fatalf("Duration(math.MinInt64).ISO8601() = %q, want %q", got, want)
-	}
-}
-
-func TestDuration_String(t *testing.T) {
-	tests := []struct {
-		name string
-		d    Duration
-		want string
-	}{
-		{name: "compound minutes", d: 90 * Minute, want: "1h30m0s"},
-		{name: "zero", d: Duration(0), want: "0s"},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.d.String(); got != tc.want {
-				t.Errorf("String() = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestDuration_Decompose(t *testing.T) {
-	c := (90*Minute + 5*Second).Decompose()
-	if c.Hours != 1 || c.Minutes != 30 || c.Seconds != 5 {
-		t.Errorf("Decompose() = %+v, want {Hours:1 Minutes:30 Seconds:5}", c)
-	}
-}
-
-func TestDuration_Decompose_NegativeIsSigned(t *testing.T) {
-	d := -(90 * Minute)
-	c := d.Decompose()
-	if c.Hours != -1 || c.Minutes != -30 {
-		t.Errorf("Decompose() of negative = %+v, want {Hours:-1 Minutes:-30}", c)
-	}
-	if !d.IsNegative() {
-		t.Error("IsNegative should be true")
-	}
-}
-
-func TestDuration_Decompose_SubSecond(t *testing.T) {
-	d := 1*Second + 500*Millisecond + 250*Microsecond + 125*Nanosecond
-	c := d.Decompose()
-	if c.Seconds != 1 || c.Milliseconds != 500 || c.Microseconds != 250 || c.Nanoseconds != 125 {
-		t.Errorf("Decompose() sub-second slots = %+v", c)
-	}
-}
-
-func TestDuration_DecomposeExtrema(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		d    Duration
-		want DurationComponents
-	}{
-		{
-			name: "minimum",
-			d:    Duration(math.MinInt64),
-			want: DurationComponents{Hours: -2562047, Minutes: -47, Seconds: -16, Milliseconds: -854, Microseconds: -775, Nanoseconds: -808},
-		},
-		{
-			name: "maximum",
-			d:    Duration(math.MaxInt64),
-			want: DurationComponents{Hours: 2562047, Minutes: 47, Seconds: 16, Milliseconds: 854, Microseconds: 775, Nanoseconds: 807},
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			if got := tc.d.Decompose(); got != tc.want {
-				t.Fatalf("Duration(%d).Decompose() = %+v, want %+v", tc.d, got, tc.want)
-			}
-		})
 	}
 }
 

@@ -11,35 +11,61 @@ import (
 
 func TestTimeError_Error(t *testing.T) {
 	e := &TimeError{
-		Code:    CodeUnparseable,
+		Code:    CodeInvalidFormat,
 		Message: "cannot parse input",
 		Input:   "not a time",
 		Hint:    "use ISO 8601 format",
 	}
-	if got, want := e.Error(), "UNPARSEABLE: unparseable"; got != want {
+	if got, want := e.Error(), "invalid format: cannot parse input"; got != want {
 		t.Fatalf("Error() = %q, want %q", got, want)
 	}
 }
 
-func TestTimeError_ErrorKeepsStructuredDetailsOutOfText(t *testing.T) {
+func TestTimeError_ErrorNeverLeaksUntrustedInput(t *testing.T) {
 	t.Parallel()
 
-	const sensitiveInput = "secret-token\n\x1b[31m"
-	err := newTimeError(
-		ErrUnparseable,
-		"cannot parse "+sensitiveInput,
-		sensitiveInput,
-		"use an explicit format",
-	)
+	// Custom TZif with a spring-forward gap (+00:00 -> +01:00) and fall-back fold (+01:00 -> +00:00).
+	gapTx := time.Date(2026, 3, 8, 2, 0, 0, 0, time.UTC).Unix()
+	foldTx := time.Date(2026, 11, 1, 1, 0, 0, 0, time.UTC).Unix()
+	customZone, err := LoadZoneFromTZData("secret-token-zone", snapshotTZif([]int64{gapTx, foldTx}, []byte{1, 0}, []int32{0, 3600}, ""))
+	if err != nil {
+		t.Fatalf("LoadZoneFromTZData: %v", err)
+	}
+	gapLocal := NewLocalDateTime(mustDate(2026, 3, 8), mustTime(2, 30, 0))
+	foldLocal := NewLocalDateTime(mustDate(2026, 11, 1), mustTime(1, 30, 0))
 
-	if got, want := err.Error(), "UNPARSEABLE: unparseable"; got != want {
-		t.Fatalf("Error() = %q, want %q", got, want)
+	const poison = "secret-token\n\x1b[31m"
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"Parse unparseable", Parse(poison).Err()},
+		{"Parse invalid datetime", Parse("2026-02-30T12:00:00" + poison).Err()},
+		{"Parse invalid offset", Parse("2026-03-27T12:00:00+99:99").Err()},
+		{"Parse invalid duration", Parse("P" + poison).Err()},
+		{"LoadZone unknown", func() error { _, err := LoadZone(poison); return err }()},
+		{"ResolveZone unknown", func() error { _, err := ResolveZone(poison); return err }()},
+		{"custom TZif DST gap", func() error { _, err := gapLocal.Resolve(customZone).Only(); return err }()},
+		{"custom TZif DST fold", func() error { _, err := foldLocal.Resolve(customZone).Only(); return err }()},
 	}
-	if !errors.Is(err, ErrUnparseable) {
-		t.Fatal("errors.Is(err, ErrUnparseable) = false, want true")
-	}
-	if err.Input != sensitiveInput || err.Message != "cannot parse "+sensitiveInput {
-		t.Fatalf("structured details = (%q, %q), want original values", err.Input, err.Message)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if tc.err == nil {
+				t.Fatal("expected error")
+			}
+			msg := tc.err.Error()
+			if strings.Contains(msg, "secret-token") || strings.ContainsAny(msg, "\n\r\x1b") {
+				t.Fatalf("Error() leaked untrusted input or control bytes: %q", msg)
+			}
+			var te *TimeError
+			if !errors.As(tc.err, &te) {
+				t.Fatalf("error = %T, want *TimeError", tc.err)
+			}
+			if strings.Contains(te.Message, "secret-token") || strings.ContainsAny(te.Message, "\n\r\x1b") {
+				t.Fatalf("TimeError.Message leaked untrusted input: %q", te.Message)
+			}
+		})
 	}
 }
 
@@ -62,12 +88,12 @@ func TestTimeError_ErrorEdges(t *testing.T) {
 		{
 			name: "code only",
 			err:  &TimeError{Code: CodeInvalidFormat},
-			want: "INVALID_FORMAT: invalid format",
+			want: "invalid format",
 		},
 		{
 			name: "message without input",
 			err:  &TimeError{Code: CodeInvalidFormat, Message: "bad format"},
-			want: "INVALID_FORMAT: invalid format",
+			want: "invalid format: bad format",
 		},
 		{
 			name: "unknown code",
@@ -92,7 +118,7 @@ func TestTimeError_JSON(t *testing.T) {
 		Code:    CodeAmbiguousDate,
 		Message: "Ambiguous date",
 		Input:   "04/05/2026",
-		Hint:    "Use WithInputLocale to disambiguate",
+		Hint:    "Use explicit date order to disambiguate",
 	}
 	data, err := json.Marshal(e)
 	if err != nil {
@@ -106,7 +132,7 @@ func TestTimeError_JSON(t *testing.T) {
 		"code":    string(CodeAmbiguousDate),
 		"message": "Ambiguous date",
 		"input":   "04/05/2026",
-		"hint":    "Use WithInputLocale to disambiguate",
+		"hint":    "Use explicit date order to disambiguate",
 	} {
 		if got := m[key]; got != want {
 			t.Errorf("JSON[%q] = %q, want %q", key, got, want)
@@ -125,53 +151,49 @@ func TestTimeError_NilJSON(t *testing.T) {
 	}
 }
 
-func TestErrorCodes_Unique(t *testing.T) {
-	codes := []ErrorCode{
-		CodeEmptyInput,
-		CodeInvalidFormat,
-		CodeInvalidDate,
-		CodeInvalidTime,
-		CodeInvalidDuration,
-		CodeInvalidPeriod,
-		CodeInvalidZone,
-		CodeAmbiguousDate,
-		CodeNonexistentTime,
-		CodeDuplicateTime,
-		CodeIntervalReversed,
-		CodeIntervalsDisjoint,
-		CodeUnparseable,
-		CodeOverflow,
-		CodeIncompatibleTypes,
-	}
-	seen := make(map[ErrorCode]bool, len(codes))
-	for _, c := range codes {
-		if c == "" {
-			t.Errorf("error code must not be empty")
-		}
-		if seen[c] {
-			t.Errorf("duplicate error code: %q", c)
-		}
-		seen[c] = true
-	}
+var allErrorSentinels = []error{
+	ErrInvalidFormat,
+	ErrInvalidDate,
+	ErrInvalidTime,
+	ErrInvalidDuration,
+	ErrInvalidPeriod,
+	ErrInvalidZone,
+	ErrAmbiguousDate,
+	ErrNonexistentTime,
+	ErrDuplicateTime,
+	ErrIntervalReversed,
+	ErrIntervalsDisjoint,
+	ErrOverflow,
+	ErrIncompatibleTypes,
 }
 
-func TestSentinelTextOmitsPackagePrefix(t *testing.T) {
+func TestErrorCodes_BijectionAndText(t *testing.T) {
 	t.Parallel()
 
-	for sentinel := range codeBySentinel {
+	seen := make(map[ErrorCode]bool, len(allErrorSentinels))
+	for _, sentinel := range allErrorSentinels {
 		if strings.HasPrefix(sentinel.Error(), "gotime:") {
 			t.Errorf("sentinel text %q has redundant package prefix", sentinel)
+		}
+		code := codeForSentinel(sentinel)
+		if code == "" {
+			t.Fatalf("codeForSentinel(%v) is empty", sentinel)
+		}
+		if seen[code] {
+			t.Fatalf("duplicate error code %q", code)
+		}
+		seen[code] = true
+		if got := sentinelForCode(code); !errors.Is(got, sentinel) {
+			t.Fatalf("sentinelForCode(%q) = %v, want %v", code, got, sentinel)
 		}
 	}
 }
 
 func TestTimeError_UnwrapsSentinel(t *testing.T) {
-	// A richly-populated error should match its sentinel via errors.Is.
-	err := newTimeError(ErrAmbiguousDate, "ambiguous", "04/05/2026", "use WithInputLocale")
+	err := newTimeError(ErrAmbiguousDate, "ambiguous", "04/05/2026", "use explicit date order")
 	if !errors.Is(err, ErrAmbiguousDate) {
 		t.Errorf("errors.Is(err, ErrAmbiguousDate) = false, want true")
 	}
-	// Non-matching sentinel must not match.
 	if errors.Is(err, ErrInvalidZone) {
 		t.Errorf("errors.Is(err, ErrInvalidZone) = true, want false")
 	}
@@ -219,16 +241,10 @@ func TestPublicSentinels_HaveBehaviorProducer(t *testing.T) {
 		err  func() error
 	}
 	producers := map[error]producer{
-		ErrEmptyInput: {
+		ErrInvalidFormat: {
 			name: "empty Parse input",
 			err: func() error {
-				return Parse("").Error
-			},
-		},
-		ErrInvalidFormat: {
-			name: "empty ISO duration",
-			err: func() error {
-				return Parse("P").Error
+				return Parse("").Err()
 			},
 		},
 		ErrInvalidDate: {
@@ -255,7 +271,7 @@ func TestPublicSentinels_HaveBehaviorProducer(t *testing.T) {
 		ErrInvalidPeriod: {
 			name: "fractional calendar period",
 			err: func() error {
-				return Parse("P1.5Y").Error
+				return Parse("P1.5Y").Err()
 			},
 		},
 		ErrInvalidZone: {
@@ -275,14 +291,14 @@ func TestPublicSentinels_HaveBehaviorProducer(t *testing.T) {
 		ErrNonexistentTime: {
 			name: "DST gap datetime",
 			err: func() error {
-				_, err := ParseDateTime("2026-03-08T02:30:00", WithZone(newYork))
+				_, err := ParseDateTime("2026-03-08T02:30:00", newYork)
 				return err
 			},
 		},
 		ErrDuplicateTime: {
 			name: "DST duplicate datetime",
 			err: func() error {
-				_, err := ParseDateTime("2026-11-01T01:30:00", WithZone(newYork))
+				_, err := ParseDateTime("2026-11-01T01:30:00", newYork)
 				return err
 			},
 		},
@@ -302,16 +318,10 @@ func TestPublicSentinels_HaveBehaviorProducer(t *testing.T) {
 				return err
 			},
 		},
-		ErrUnparseable: {
-			name: "unparseable input",
-			err: func() error {
-				return Parse("not time").Error
-			},
-		},
 		ErrOverflow: {
 			name: "overflowing duration",
 			err: func() error {
-				return Parse("PT999999999999999999999999H").Error
+				return Parse("PT999999999999999999999999H").Err()
 			},
 		},
 		ErrIncompatibleTypes: {
@@ -323,7 +333,8 @@ func TestPublicSentinels_HaveBehaviorProducer(t *testing.T) {
 		},
 	}
 
-	for sentinel, code := range codeBySentinel {
+	for _, sentinel := range allErrorSentinels {
+		code := codeForSentinel(sentinel)
 		tc, ok := producers[sentinel]
 		if !ok {
 			t.Fatalf("%v (%s) has no behavior producer in inventory", sentinel, code)

@@ -39,9 +39,9 @@ func mustDateTime(d Date, tm Time, z Zone) DateTime {
 
 func mustDateTimeFromTime(t *testing.T, tm time.Time, z Zone) DateTime {
 	t.Helper()
-	dt, err := DateTimeFromTime(tm, z)
+	dt, err := DateTimeFromStd(tm, z)
 	if err != nil {
-		t.Fatalf("DateTimeFromTime(%v, %v) error: %v", tm, z, err)
+		t.Fatalf("DateTimeFromStd(%v, %v) error: %v", tm, z, err)
 	}
 	return dt
 }

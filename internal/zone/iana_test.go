@@ -24,10 +24,10 @@ func TestProjectLocalTime_Normal_UTC(t *testing.T) {
 	if result.Status != DSTNormal {
 		t.Errorf("status = %v, want DSTNormal", result.Status)
 	}
-	if len(result.Times) != 1 {
-		t.Fatalf("len(Times) = %d, want 1", len(result.Times))
+	if result.Count != 1 {
+		t.Fatalf("Count = %d, want 1", result.Count)
 	}
-	got := result.Times[0]
+	got := result.At(0)
 	if got.Hour() != 10 || got.Minute() != 30 || got.Second() != 0 {
 		t.Errorf("time = %v, want 10:30:00", got)
 	}
@@ -39,8 +39,8 @@ func TestProjectLocalTime_Normal_Tokyo(t *testing.T) {
 	if result.Status != DSTNormal {
 		t.Errorf("status = %v, want DSTNormal", result.Status)
 	}
-	if len(result.Times) != 1 {
-		t.Fatalf("len(Times) = %d, want 1", len(result.Times))
+	if result.Count != 1 {
+		t.Fatalf("Count = %d, want 1", result.Count)
 	}
 }
 
@@ -52,8 +52,8 @@ func TestProjectLocalTime_Nonexistent_NYC_SpringForward_2026(t *testing.T) {
 	if result.Status != DSTNonexistent {
 		t.Errorf("status = %v, want DSTNonexistent", result.Status)
 	}
-	if len(result.Times) != 0 {
-		t.Errorf("len(Times) = %d, want 0", len(result.Times))
+	if result.Count != 0 {
+		t.Errorf("Count = %d, want 0", result.Count)
 	}
 }
 
@@ -72,8 +72,8 @@ func TestProjectLocalTime_Normal_JustBeforeSpringForwardGap(t *testing.T) {
 	if result.Status != DSTNormal {
 		t.Errorf("status = %v, want DSTNormal", result.Status)
 	}
-	if len(result.Times) != 1 {
-		t.Fatalf("len(Times) = %d, want 1", len(result.Times))
+	if result.Count != 1 {
+		t.Fatalf("Count = %d, want 1", result.Count)
 	}
 }
 
@@ -83,8 +83,8 @@ func TestProjectLocalTime_Normal_JustAfterSpringForwardGap(t *testing.T) {
 	if result.Status != DSTNormal {
 		t.Errorf("status = %v, want DSTNormal", result.Status)
 	}
-	if len(result.Times) != 1 {
-		t.Fatalf("len(Times) = %d, want 1", len(result.Times))
+	if result.Count != 1 {
+		t.Fatalf("Count = %d, want 1", result.Count)
 	}
 }
 
@@ -96,8 +96,8 @@ func TestProjectLocalTime_Ambiguous_NYC_FallBack_2026(t *testing.T) {
 	if result.Status != DSTAmbiguous {
 		t.Errorf("status = %v, want DSTAmbiguous", result.Status)
 	}
-	if len(result.Times) != 2 {
-		t.Fatalf("len(Times) = %d, want 2", len(result.Times))
+	if result.Count != 2 {
+		t.Fatalf("Count = %d, want 2", result.Count)
 	}
 }
 
@@ -108,8 +108,8 @@ func TestProjectLocalTime_Ambiguous_Paris_FallBack_2013(t *testing.T) {
 	if result.Status != DSTAmbiguous {
 		t.Errorf("status = %v, want DSTAmbiguous", result.Status)
 	}
-	if len(result.Times) != 2 {
-		t.Fatalf("len(Times) = %d, want 2", len(result.Times))
+	if result.Count != 2 {
+		t.Fatalf("Count = %d, want 2", result.Count)
 	}
 }
 
@@ -119,8 +119,8 @@ func TestProjectLocalTime_Normal_JustBeforeFallBack(t *testing.T) {
 	if result.Status != DSTNormal {
 		t.Errorf("status = %v, want DSTNormal", result.Status)
 	}
-	if len(result.Times) != 1 {
-		t.Fatalf("len(Times) = %d, want 1", len(result.Times))
+	if result.Count != 1 {
+		t.Fatalf("Count = %d, want 1", result.Count)
 	}
 }
 
@@ -130,8 +130,8 @@ func TestProjectLocalTime_Normal_JustAfterFallBack(t *testing.T) {
 	if result.Status != DSTNormal {
 		t.Errorf("status = %v, want DSTNormal", result.Status)
 	}
-	if len(result.Times) != 1 {
-		t.Fatalf("len(Times) = %d, want 1", len(result.Times))
+	if result.Count != 1 {
+		t.Fatalf("Count = %d, want 1", result.Count)
 	}
 }
 
@@ -141,10 +141,10 @@ func TestProjectLocalTime_Ambiguous_TwoInstantsDifferByOneHour(t *testing.T) {
 	if result.Status != DSTAmbiguous {
 		t.Errorf("status = %v, want DSTAmbiguous", result.Status)
 	}
-	if len(result.Times) != 2 {
-		t.Fatalf("len(Times) = %d, want 2", len(result.Times))
+	if result.Count != 2 {
+		t.Fatalf("Count = %d, want 2", result.Count)
 	}
-	diff := result.Times[1].UTC().Sub(result.Times[0].UTC())
+	diff := result.At(1).UTC().Sub(result.At(0).UTC())
 	if diff != time.Hour {
 		t.Errorf("UTC diff = %v, want 1h", diff)
 	}
@@ -156,7 +156,7 @@ func TestProjectLocalTime_RoundTrip_UTC(t *testing.T) {
 	if result.Status != DSTNormal {
 		t.Fatalf("status = %v, want DSTNormal", result.Status)
 	}
-	got := result.Times[0].In(loc.Location())
+	got := result.At(0).In(loc.Location())
 	if got.Year() != 2026 || got.Month() != time.June || got.Day() != 15 ||
 		got.Hour() != 14 || got.Minute() != 45 || got.Second() != 30 {
 		t.Errorf("round-trip failed: got %v", got)
@@ -232,12 +232,12 @@ func TestProjectLocalTime_TransitionBoundsCorpus(t *testing.T) {
 			if got.Status != wantStatus {
 				t.Fatalf("zone=%s transition=%s civil=%s offsets=%d->%d: status = %v, want %v (runtime=%s)", tt.zone, transition, midpoint.Format(time.RFC3339), oldOffset, newOffset, got.Status, wantStatus, timeZoneRuntime())
 			}
-			if len(got.Times) != len(wantTimes) {
-				t.Fatalf("zone=%s transition=%s civil=%s offsets=%d->%d: times = %v, want %v (runtime=%s)", tt.zone, transition, midpoint.Format(time.RFC3339), oldOffset, newOffset, got.Times, wantTimes, timeZoneRuntime())
+			if got.Count != len(wantTimes) {
+				t.Fatalf("zone=%s transition=%s civil=%s offsets=%d->%d: times = %v, want %v (runtime=%s)", tt.zone, transition, midpoint.Format(time.RFC3339), oldOffset, newOffset, got.Slice(), wantTimes, timeZoneRuntime())
 			}
 			for i := range wantTimes {
-				if !got.Times[i].Equal(wantTimes[i]) {
-					t.Errorf("zone=%s transition=%s civil=%s offsets=%d->%d: times[%d] = %s, want %s (runtime=%s)", tt.zone, transition, midpoint.Format(time.RFC3339), oldOffset, newOffset, i, got.Times[i], wantTimes[i], timeZoneRuntime())
+				if !got.At(i).Equal(wantTimes[i]) {
+					t.Errorf("zone=%s transition=%s civil=%s offsets=%d->%d: times[%d] = %s, want %s (runtime=%s)", tt.zone, transition, midpoint.Format(time.RFC3339), oldOffset, newOffset, i, got.At(i), wantTimes[i], timeZoneRuntime())
 				}
 			}
 		})
@@ -292,12 +292,12 @@ func TestProjectLocalTime_BundledPOSIXFooterAndEdgeCorpus(t *testing.T) {
 			midpoint := firstCivil.Add(lastCivil.Sub(firstCivil) / 2)
 			got := ProjectLocalTime(rules, midpoint.Year(), midpoint.Month(), midpoint.Day(), midpoint.Hour(), midpoint.Minute(), midpoint.Second())
 			if newOffset > oldOffset {
-				if got.Status != DSTNonexistent || len(got.Times) != 0 {
+				if got.Status != DSTNonexistent || got.Count != 0 {
 					t.Fatalf("zone=%s gap midpoint %s: got %v, want DSTNonexistent", tt.zone, midpoint, got)
 				}
 				return
 			}
-			if got.Status != DSTAmbiguous || len(got.Times) != 2 {
+			if got.Status != DSTAmbiguous || got.Count != 2 {
 				t.Fatalf("zone=%s fold midpoint %s: got %v, want 2-way DSTAmbiguous", tt.zone, midpoint, got)
 			}
 			want := []time.Time{
@@ -306,8 +306,8 @@ func TestProjectLocalTime_BundledPOSIXFooterAndEdgeCorpus(t *testing.T) {
 			}
 			slices.SortFunc(want, func(a, b time.Time) int { return a.Compare(b) })
 			for i := range want {
-				if !got.Times[i].Equal(want[i]) {
-					t.Errorf("zone=%s fold midpoint %s: times[%d]=%s want %s", tt.zone, midpoint, i, got.Times[i], want[i])
+				if !got.At(i).Equal(want[i]) {
+					t.Errorf("zone=%s fold midpoint %s: times[%d]=%s want %s", tt.zone, midpoint, i, got.At(i), want[i])
 				}
 			}
 		})
@@ -333,6 +333,7 @@ func TestResolveLocation_ExactCaseInsensitiveAndWindows(t *testing.T) {
 		{name: "exact iana", input: "Asia/Tokyo", wantCanonical: "Asia/Tokyo"},
 		{name: "case insensitive iana", input: "asia/tokyo", wantCanonical: "Asia/Tokyo"},
 		{name: "windows timezone", input: "Eastern Standard Time", wantCanonical: "America/New_York"},
+		{name: "case insensitive windows timezone", input: "eastern standard time", wantCanonical: "America/New_York"},
 	}
 
 	for _, tt := range tests {

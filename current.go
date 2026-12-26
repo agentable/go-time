@@ -3,7 +3,7 @@ package gotime
 import "time"
 
 // Now returns the current moment as an Instant (UTC, no monotonic reading).
-func Now() Instant { return Instant{t: time.Now().UTC()} }
+func Now() Instant { return InstantFromStd(time.Now()) }
 
 // NowIn returns the current moment projected into zone z as a DateTime.
 func NowIn(z Zone) DateTime { return dateTimeFromTimeTrusted(time.Now(), z) }

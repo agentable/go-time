@@ -27,7 +27,7 @@ func TestParse_Date_ISO(t *testing.T) {
 				return
 			}
 			if r.Status() != StatusResolved {
-				t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+				t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 			}
 			if r.Kind() != KindDate {
 				t.Fatalf("kind = %v, want KindDate", r.Kind())
@@ -60,11 +60,11 @@ func TestParse_Date_Ordinal(t *testing.T) {
 				if r.Status() != StatusInvalid {
 					t.Fatalf("status = %v, want Invalid", r.Status())
 				}
-				if r.Error == nil {
+				if r.Err() == nil {
 					t.Fatal("Error must not be nil when status is Invalid")
 				}
-				if r.Error.Code != tt.wantCode {
-					t.Errorf("error code = %q, want %q", r.Error.Code, tt.wantCode)
+				if r.Err().Code != tt.wantCode {
+					t.Errorf("error code = %q, want %q", r.Err().Code, tt.wantCode)
 				}
 				return
 			}
@@ -103,11 +103,11 @@ func TestParse_Date_WeekDateRejectsInvalidWeek53(t *testing.T) {
 	if r.Status() != StatusInvalid {
 		t.Fatalf("status = %v, want Invalid", r.Status())
 	}
-	if r.Error == nil {
+	if r.Err() == nil {
 		t.Fatal("Error must not be nil when status is Invalid")
 	}
-	if r.Error.Code != CodeInvalidDate {
-		t.Errorf("error code = %q, want %q", r.Error.Code, CodeInvalidDate)
+	if r.Err().Code != CodeInvalidDate {
+		t.Errorf("error code = %q, want %q", r.Err().Code, CodeInvalidDate)
 	}
 }
 
@@ -127,13 +127,13 @@ func TestParse_Date_Invalid(t *testing.T) {
 			if r.Status() != StatusInvalid {
 				t.Fatalf("status = %v, want Invalid", r.Status())
 			}
-			if r.Error == nil {
+			if r.Err() == nil {
 				t.Fatal("Error must not be nil when status is Invalid")
 			}
-			if r.Error.Code != tt.wantCode {
-				t.Errorf("error code = %q, want %q", r.Error.Code, tt.wantCode)
+			if r.Err().Code != tt.wantCode {
+				t.Errorf("error code = %q, want %q", r.Err().Code, tt.wantCode)
 			}
-			if r.Error.Hint == "" {
+			if r.Err().Hint == "" {
 				t.Error("error Hint must not be empty")
 			}
 		})
@@ -143,8 +143,8 @@ func TestParse_Date_Invalid(t *testing.T) {
 func TestParse_Input_Preserved(t *testing.T) {
 	input := "2026-03-27"
 	r := Parse(input)
-	if r.Input != input {
-		t.Errorf("Input = %q, want %q", r.Input, input)
+	if r.Input() != input {
+		t.Errorf("Input = %q, want %q", r.Input(), input)
 	}
 }
 
@@ -152,7 +152,7 @@ func TestParseDateRejectsIncompleteCalendar(t *testing.T) {
 	for _, input := range []string{"2026-03", "2026-W13"} {
 		t.Run(input, func(t *testing.T) {
 			r := Parse(input)
-			if r.Status() != StatusInvalid || r.Error == nil || r.Error.Hint == "" {
+			if r.Status() != StatusInvalid || r.Err() == nil || r.Err().Hint == "" {
 				t.Fatalf("incomplete date must prompt for missing components: %+v", r)
 			}
 			if _, err := ParseDate(input); err == nil {

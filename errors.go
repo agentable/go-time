@@ -9,15 +9,13 @@ type ErrorCode string
 // stable codes that appear in JSON, logs, and tooling. Pair each with
 // a sentinel error below for use in errors.Is matching.
 const (
-	// CodeEmptyInput reports that the input string was empty.
-	CodeEmptyInput ErrorCode = "EMPTY_INPUT"
-	// CodeInvalidFormat reports a syntactically invalid input shape.
+	// CodeInvalidFormat reports empty, unparseable, or syntactically invalid input.
 	CodeInvalidFormat ErrorCode = "INVALID_FORMAT"
 	// CodeInvalidDate reports an invalid calendar date.
 	CodeInvalidDate ErrorCode = "INVALID_DATE"
 	// CodeInvalidTime reports an invalid clock time.
 	CodeInvalidTime ErrorCode = "INVALID_TIME"
-	// CodeInvalidDuration reports an invalid duration string.
+	// CodeInvalidDuration reports an invalid duration string or negative length.
 	CodeInvalidDuration ErrorCode = "INVALID_DURATION"
 	// CodeInvalidPeriod reports an invalid period string.
 	CodeInvalidPeriod ErrorCode = "INVALID_PERIOD"
@@ -33,9 +31,7 @@ const (
 	CodeIntervalReversed ErrorCode = "INTERVAL_END_BEFORE_START"
 	// CodeIntervalsDisjoint reports an Interval Union where the inputs do not touch.
 	CodeIntervalsDisjoint ErrorCode = "INTERVALS_DISJOINT"
-	// CodeUnparseable reports input that no parser could interpret.
-	CodeUnparseable ErrorCode = "UNPARSEABLE"
-	// CodeOverflow reports arithmetic overflow.
+	// CodeOverflow reports arithmetic or range overflow.
 	CodeOverflow ErrorCode = "OVERFLOW"
 	// CodeIncompatibleTypes reports an operation on incompatible time types.
 	CodeIncompatibleTypes ErrorCode = "INCOMPATIBLE_TYPES"
@@ -44,13 +40,13 @@ const (
 // TimeError is the structured error type for every failure in this package.
 // It composes with the standard library: errors.Is matches the Err sentinel,
 // while errors.As extracts Input, Hint, Message, and Code for inspection.
-// Message and Input may contain caller-provided data; Error omits them and
-// returns only the fixed code and sentinel category. JSON is diagnostic output:
-// it omits Err and does not preserve sentinel or underlying-cause identity.
+// Untrusted caller input lives exclusively in Input and is never interpolated
+// into Message or Error(). JSON is diagnostic output: it omits Err and does not
+// preserve sentinel or underlying-cause identity.
 type TimeError struct {
 	// Code is the stable machine-readable error code.
 	Code ErrorCode `json:"code"`
-	// Message is the human-readable error summary.
+	// Message is the static, safe diagnostic summary (never contains raw caller input).
 	Message string `json:"message,omitzero"`
 	// Input is the original input that triggered the error.
 	Input string `json:"input,omitzero"`
@@ -74,7 +70,7 @@ func newTimeErrorWithCause(sentinel, cause error, message, input, hint string) *
 		}
 	}
 	return &TimeError{
-		Code:    codeBySentinel[sentinel],
+		Code:    codeForSentinel(sentinel),
 		Message: message,
 		Input:   input,
 		Hint:    hint,
@@ -82,7 +78,8 @@ func newTimeErrorWithCause(sentinel, cause error, message, input, hint string) *
 	}
 }
 
-// Error implements the error interface.
+// Error implements the error interface. It combines the sentinel category with
+// the safe diagnostic Message and omits raw caller Input.
 func (e *TimeError) Error() string {
 	if e == nil {
 		return "<nil>"
@@ -91,7 +88,10 @@ func (e *TimeError) Error() string {
 	if sentinel == nil {
 		return "time error"
 	}
-	return string(e.Code) + ": " + sentinel.Error()
+	if e.Message != "" {
+		return sentinel.Error() + ": " + e.Message
+	}
+	return sentinel.Error()
 }
 
 // Unwrap returns the chain containing the sentinel and any underlying cause.
@@ -106,7 +106,6 @@ func (e *TimeError) Unwrap() error {
 // control-flow matching. Use errors.As(err, &te) or errors.AsType[*TimeError](err)
 // to extract Input/Hint/Message from a returned *TimeError.
 var (
-	ErrEmptyInput        = errors.New("empty input")
 	ErrInvalidFormat     = errors.New("invalid format")
 	ErrInvalidDate       = errors.New("invalid date")
 	ErrInvalidTime       = errors.New("invalid time")
@@ -118,40 +117,72 @@ var (
 	ErrDuplicateTime     = errors.New("duplicate local time")
 	ErrIntervalReversed  = errors.New("interval end before start")
 	ErrIntervalsDisjoint = errors.New("intervals disjoint")
-	ErrUnparseable       = errors.New("unparseable")
 	ErrOverflow          = errors.New("overflow")
 	ErrIncompatibleTypes = errors.New("incompatible types")
 )
 
-// codeBySentinel is the single source of truth pairing sentinel errors with
-// their wire-stable codes. sentinelByCode is computed as its inverse so adding
-// a new error only requires one entry here.
-var codeBySentinel = map[error]ErrorCode{
-	ErrEmptyInput:        CodeEmptyInput,
-	ErrInvalidFormat:     CodeInvalidFormat,
-	ErrInvalidDate:       CodeInvalidDate,
-	ErrInvalidTime:       CodeInvalidTime,
-	ErrInvalidDuration:   CodeInvalidDuration,
-	ErrInvalidPeriod:     CodeInvalidPeriod,
-	ErrInvalidZone:       CodeInvalidZone,
-	ErrAmbiguousDate:     CodeAmbiguousDate,
-	ErrNonexistentTime:   CodeNonexistentTime,
-	ErrDuplicateTime:     CodeDuplicateTime,
-	ErrIntervalReversed:  CodeIntervalReversed,
-	ErrIntervalsDisjoint: CodeIntervalsDisjoint,
-	ErrUnparseable:       CodeUnparseable,
-	ErrOverflow:          CodeOverflow,
-	ErrIncompatibleTypes: CodeIncompatibleTypes,
+func codeForSentinel(sentinel error) ErrorCode {
+	switch {
+	case errors.Is(sentinel, ErrInvalidFormat):
+		return CodeInvalidFormat
+	case errors.Is(sentinel, ErrInvalidDate):
+		return CodeInvalidDate
+	case errors.Is(sentinel, ErrInvalidTime):
+		return CodeInvalidTime
+	case errors.Is(sentinel, ErrInvalidDuration):
+		return CodeInvalidDuration
+	case errors.Is(sentinel, ErrInvalidPeriod):
+		return CodeInvalidPeriod
+	case errors.Is(sentinel, ErrInvalidZone):
+		return CodeInvalidZone
+	case errors.Is(sentinel, ErrAmbiguousDate):
+		return CodeAmbiguousDate
+	case errors.Is(sentinel, ErrNonexistentTime):
+		return CodeNonexistentTime
+	case errors.Is(sentinel, ErrDuplicateTime):
+		return CodeDuplicateTime
+	case errors.Is(sentinel, ErrIntervalReversed):
+		return CodeIntervalReversed
+	case errors.Is(sentinel, ErrIntervalsDisjoint):
+		return CodeIntervalsDisjoint
+	case errors.Is(sentinel, ErrOverflow):
+		return CodeOverflow
+	case errors.Is(sentinel, ErrIncompatibleTypes):
+		return CodeIncompatibleTypes
+	default:
+		return ""
+	}
 }
 
-var sentinelByCode = func() map[ErrorCode]error {
-	m := make(map[ErrorCode]error, len(codeBySentinel))
-	for s, c := range codeBySentinel {
-		m[c] = s
-	}
-	return m
-}()
-
 func sentinelForCode(code ErrorCode) error {
-	return sentinelByCode[code]
+	switch code {
+	case CodeInvalidFormat:
+		return ErrInvalidFormat
+	case CodeInvalidDate:
+		return ErrInvalidDate
+	case CodeInvalidTime:
+		return ErrInvalidTime
+	case CodeInvalidDuration:
+		return ErrInvalidDuration
+	case CodeInvalidPeriod:
+		return ErrInvalidPeriod
+	case CodeInvalidZone:
+		return ErrInvalidZone
+	case CodeAmbiguousDate:
+		return ErrAmbiguousDate
+	case CodeNonexistentTime:
+		return ErrNonexistentTime
+	case CodeDuplicateTime:
+		return ErrDuplicateTime
+	case CodeIntervalReversed:
+		return ErrIntervalReversed
+	case CodeIntervalsDisjoint:
+		return ErrIntervalsDisjoint
+	case CodeOverflow:
+		return ErrOverflow
+	case CodeIncompatibleTypes:
+		return ErrIncompatibleTypes
+	default:
+		return nil
+	}
 }

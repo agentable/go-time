@@ -1,32 +1,12 @@
 package gotime
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 )
-
-func TestInstantResultMetadata(t *testing.T) {
-	t.Parallel()
-
-	const input = " 2026-03-27T13:00:00.123456789+09:00 "
-	cfg := applyOptions([]Option{WithZone(MustLoadZone("America/New_York")), WithReference(fixedNow)})
-	moment := time.Date(2026, time.March, 27, 13, 0, 0, 123456789, time.FixedZone("offset", 9*60*60))
-	r := instantResult(input, moment, &cfg)
-	i, ok := r.Instant()
-	if !ok || !i.Std().Equal(moment) || i.Std().Location() != time.UTC {
-		t.Fatalf("Instant() = %v, %v; want the same instant in UTC", i, ok)
-	}
-	if r.Input != input || !r.Reference.Equal(fixedNow) {
-		t.Errorf("input/reference = %q/%v, want %q/%v", r.Input, r.Reference, input, fixedNow)
-	}
-	if !r.HasZone || !r.Zone.IsZero() || len(r.Warnings) != 0 {
-		t.Errorf("offset result retained default zone metadata: HasZone=%v Zone=%v warnings=%v", r.HasZone, r.Zone, r.Warnings)
-	}
-}
 
 func TestParse_RFC3339_UTC(t *testing.T) {
 	r := Parse("2026-03-27T04:00:00Z")
@@ -54,9 +34,6 @@ func TestParse_DateTime_WithOffsetReturnsInstant(t *testing.T) {
 	}
 	if r.Kind() != KindInstant {
 		t.Fatalf("kind = %v, want KindInstant", r.Kind())
-	}
-	if !r.HasZone {
-		t.Fatal("HasZone = false, want true")
 	}
 	i, ok := r.Instant()
 	if !ok {
@@ -100,16 +77,16 @@ func TestParse_DateTime_FractionalNanoseconds(t *testing.T) {
 
 			r := Parse(tc.input)
 			if r.Status() != StatusResolved {
-				t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+				t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 			}
 			var got int
 			switch r.Kind() {
 			case KindDateTime:
 				dt, _ := r.DateTime()
-				got = dt.Clock().Nanosecond()
+				got = dt.Time().Nanosecond()
 			case KindLocalDateTime:
 				ldt, _ := r.LocalDateTime()
-				got = ldt.Time.Nanosecond()
+				got = ldt.Time().Nanosecond()
 			case KindInstant:
 				i, _ := r.Instant()
 				got = i.Std().Nanosecond()
@@ -126,7 +103,7 @@ func TestParse_DateTime_FractionalNanoseconds(t *testing.T) {
 func TestParse_DateTime_CompactOffsetReturnsInstant(t *testing.T) {
 	r := Parse("20260327T130000+0900")
 	if r.Status() != StatusResolved {
-		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 	}
 	if r.Kind() != KindInstant {
 		t.Fatalf("kind = %v, want KindInstant", r.Kind())
@@ -141,17 +118,14 @@ func TestParse_DateTime_CompactOffsetReturnsInstant(t *testing.T) {
 func TestParse_DateTime_CompactLocal(t *testing.T) {
 	r := Parse("20260327T130000")
 	if r.Status() != StatusResolved {
-		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 	}
 	if r.Kind() != KindLocalDateTime {
 		t.Fatalf("kind = %v, want KindLocalDateTime", r.Kind())
 	}
-	if r.HasZone {
-		t.Fatal("HasZone = true, want false")
-	}
 	ldt, _ := r.LocalDateTime()
-	if ldt.Time.Hour() != 13 {
-		t.Errorf("hour = %d, want 13", ldt.Time.Hour())
+	if ldt.Time().Hour() != 13 {
+		t.Errorf("hour = %d, want 13", ldt.Time().Hour())
 	}
 }
 
@@ -188,8 +162,8 @@ func TestParse_DateTime_NoOffset_WithZoneOption(t *testing.T) {
 	if got := dt.Instant().Std(); !got.Equal(want) {
 		t.Errorf("instant = %v, want %v", got, want)
 	}
-	if !hasWarning(r.Warnings, WarnAssumedZone) {
-		t.Fatalf("warnings = %v, want WarnAssumedZone", r.Warnings)
+	if !hasWarning(r.Warnings(), WarnAssumedZone) {
+		t.Fatalf("warnings = %v, want WarnAssumedZone", r.Warnings())
 	}
 }
 
@@ -204,11 +178,11 @@ func TestParse_DateTime_ExplicitZeroZoneMeansUTC(t *testing.T) {
 	if !ok {
 		t.Fatal("DateTime() ok=false, want true")
 	}
-	if !dt.Zone().Equal(UTC) {
+	if !dt.Zone().Equal(UTC()) {
 		t.Fatalf("DateTime zone = %q, want UTC", dt.Zone().ID())
 	}
-	if !hasWarning(r.Warnings, WarnAssumedZone) {
-		t.Fatalf("warnings = %v, want WarnAssumedZone", r.Warnings)
+	if !hasWarning(r.Warnings(), WarnAssumedZone) {
+		t.Fatalf("warnings = %v, want WarnAssumedZone", r.Warnings())
 	}
 }
 
@@ -217,16 +191,13 @@ func TestParse_DateTime_ExplicitOffsetIsInstantAndIgnoresZoneOption(t *testing.T
 
 	r := Parse("2026-03-27T13:00:00+09:00", WithZone(MustLoadZone("America/New_York")))
 	if r.Status() != StatusResolved {
-		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 	}
-	if !r.HasZone {
-		t.Fatal("HasZone = false, want true")
+	if !r.Zone().IsZero() {
+		t.Fatalf("result Zone = %q, want zero because input carried an offset", r.Zone().ID())
 	}
-	if !r.Zone.IsZero() {
-		t.Fatalf("result Zone = %q, want zero because input carried an offset", r.Zone.ID())
-	}
-	if hasWarning(r.Warnings, WarnAssumedZone) {
-		t.Fatalf("warnings = %v, do not want WarnAssumedZone", r.Warnings)
+	if hasWarning(r.Warnings(), WarnAssumedZone) {
+		t.Fatalf("warnings = %v, do not want WarnAssumedZone", r.Warnings())
 	}
 	i, ok := r.Instant()
 	if !ok {
@@ -241,10 +212,10 @@ func TestParse_DateTime_ExplicitOffsetIsInstantAndIgnoresZoneOption(t *testing.T
 func TestParse_DateTime_TruncatedPrecisionWarning(t *testing.T) {
 	r := Parse("2026-03-27T13:00:00.1234567899+09:00")
 	if r.Status() != StatusResolved {
-		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Error)
+		t.Fatalf("status = %v (err=%v), want Resolved", r.Status(), r.Err())
 	}
-	if !hasWarning(r.Warnings, WarnTruncatedPrecision) {
-		t.Fatalf("warnings = %v, want WarnTruncatedPrecision", r.Warnings)
+	if !hasWarning(r.Warnings(), WarnTruncatedPrecision) {
+		t.Fatalf("warnings = %v, want WarnTruncatedPrecision", r.Warnings())
 	}
 	i, _ := r.Instant()
 	if got := i.Std().Nanosecond(); got != 123456789 {
@@ -257,15 +228,15 @@ func TestParse_DateTime_DuplicateTimeCandidatesWarn(t *testing.T) {
 	if r.Status() != StatusAmbiguous {
 		t.Fatalf("status = %v, want Ambiguous", r.Status())
 	}
-	if len(r.Candidates) != 2 {
-		t.Fatalf("len(Candidates) = %d, want 2", len(r.Candidates))
+	if len(r.Candidates()) != 2 {
+		t.Fatalf("len(Candidates) = %d, want 2", len(r.Candidates()))
 	}
-	for _, c := range r.Candidates {
-		if !hasWarning(c.Warnings, WarnDuplicateTime) {
-			t.Fatalf("candidate warnings = %v, want WarnDuplicateTime", c.Warnings)
+	for _, c := range r.Candidates() {
+		if !hasWarning(c.Warnings(), WarnDuplicateTime) {
+			t.Fatalf("candidate warnings = %v, want WarnDuplicateTime", c.Warnings())
 		}
-		if hasWarning(c.Warnings, WarnInferredCalendar) {
-			t.Fatalf("candidate warnings = %v, do not want WarnInferredCalendar", c.Warnings)
+		if hasWarning(c.Warnings(), WarnInferredCalendar) {
+			t.Fatalf("candidate warnings = %v, do not want WarnInferredCalendar", c.Warnings())
 		}
 	}
 }
@@ -278,19 +249,19 @@ func TestParse_DateTime_DuplicateTime_NonHourDSTTransition(t *testing.T) {
 	if r.Kind() != KindDateTime {
 		t.Fatalf("kind = %v, want KindDateTime", r.Kind())
 	}
-	if len(r.Candidates) != 2 {
-		t.Fatalf("len(Candidates) = %d, want 2", len(r.Candidates))
+	if len(r.Candidates()) != 2 {
+		t.Fatalf("len(Candidates) = %d, want 2", len(r.Candidates()))
 	}
-	for _, c := range r.Candidates {
+	for _, c := range r.Candidates() {
 		dt, ok := c.DateTime()
 		if !ok {
 			t.Fatalf("candidate kind = %v, want DateTime", c.Kind())
 		}
-		if dt.Clock().Hour() != 1 || dt.Clock().Minute() != 45 {
-			t.Fatalf("candidate clock = %v, want 01:45", dt.Clock())
+		if dt.Time().Hour() != 1 || dt.Time().Minute() != 45 {
+			t.Fatalf("candidate clock = %v, want 01:45", dt.Time())
 		}
-		if !hasWarning(c.Warnings, WarnDuplicateTime) {
-			t.Fatalf("candidate warnings = %v, want WarnDuplicateTime", c.Warnings)
+		if !hasWarning(c.Warnings(), WarnDuplicateTime) {
+			t.Fatalf("candidate warnings = %v, want WarnDuplicateTime", c.Warnings())
 		}
 	}
 }
@@ -314,13 +285,13 @@ func TestParse_DateTime_NonexistentLocalTime(t *testing.T) {
 			if r.Status() != StatusInvalid {
 				t.Fatalf("status = %v, want Invalid", r.Status())
 			}
-			if r.Error == nil {
+			if r.Err() == nil {
 				t.Fatal("Error is nil, want TimeError")
 			}
-			if r.Error.Code != CodeNonexistentTime {
-				t.Fatalf("error code = %q, want %q", r.Error.Code, CodeNonexistentTime)
+			if r.Err().Code != CodeNonexistentTime {
+				t.Fatalf("error code = %q, want %q", r.Err().Code, CodeNonexistentTime)
 			}
-			if r.Error.Hint == "" {
+			if r.Err().Hint == "" {
 				t.Fatal("error Hint is empty")
 			}
 		})
@@ -343,8 +314,8 @@ func TestParse_DateTime_InvalidComponents(t *testing.T) {
 			if r.Status() != StatusInvalid {
 				t.Fatalf("status = %v, want Invalid for %q", r.Status(), tt.input)
 			}
-			if r.Error == nil || r.Error.Code != tt.wantCode {
-				t.Fatalf("error = %#v, want code %q", r.Error, tt.wantCode)
+			if r.Err() == nil || r.Err().Code != tt.wantCode {
+				t.Fatalf("error = %#v, want code %q", r.Err(), tt.wantCode)
 			}
 		})
 	}
@@ -370,8 +341,8 @@ func TestParse_DateTime_InvalidOffset(t *testing.T) {
 			if r.Status() != StatusInvalid {
 				t.Fatalf("status = %v, want Invalid", r.Status())
 			}
-			if r.Error.Code != CodeInvalidZone {
-				t.Errorf("error code = %q, want %q", r.Error.Code, CodeInvalidZone)
+			if r.Err().Code != CodeInvalidZone {
+				t.Errorf("error code = %q, want %q", r.Err().Code, CodeInvalidZone)
 			}
 		})
 	}
@@ -382,11 +353,11 @@ func TestParseDateTimeYearDomain(t *testing.T) {
 	for _, year := range []int{0, 1, 9999} {
 		for _, input := range []string{fmt.Sprintf("%04d-01-01T13:00:00", year), fmt.Sprintf("%04d0101T130000", year)} {
 			local, err := ParseLocalDateTime(input)
-			if err != nil || local.Date.Year() != year || local.Time.Hour() != 13 {
+			if err != nil || local.Date().Year() != year || local.Time().Hour() != 13 {
 				t.Errorf("%s: %v %v", input, local, err)
 			}
-			zoned, err := ParseDateTime(input, WithZone(UTC))
-			if err != nil || zoned.Date().Year() != year || zoned.Clock().Hour() != 13 {
+			zoned, err := ParseDateTime(input, UTC())
+			if err != nil || zoned.Date().Year() != year || zoned.Time().Hour() != 13 {
 				t.Errorf("%s with UTC: %v %v", input, zoned, err)
 			}
 			r := Parse(input + "Z")
@@ -423,7 +394,7 @@ func TestParseDateTimeReducedPrecision(t *testing.T) {
 	}
 	for _, input := range []string{"20260327T13.5Z", "20260327T1330.5Z", "20260327T13,5", "20260327T1330,5", "2026-03-27T13:30:00+09", "20260327T133000+09"} {
 		r := Parse(input)
-		if r.Status() != StatusInvalid || r.Error == nil || r.Error.Hint == "" {
+		if r.Status() != StatusInvalid || r.Err() == nil || r.Err().Hint == "" {
 			t.Errorf("%s: %s, want invalid with hint", input, r.Status())
 		}
 	}
@@ -435,8 +406,8 @@ func TestParseDateTimeReducedPrecision(t *testing.T) {
 		for _, base := range []string{"2026-03-27T13:30:45", "20260327T133045"} {
 			r := Parse(base + tc.fraction + "Z")
 			i, ok := r.Instant()
-			if !ok || i.Std().Nanosecond() != tc.want || hasWarning(r.Warnings, WarnTruncatedPrecision) != tc.truncated {
-				t.Errorf("%s%s: %v %v", base, tc.fraction, i, r.Error)
+			if !ok || i.Std().Nanosecond() != tc.want || hasWarning(r.Warnings(), WarnTruncatedPrecision) != tc.truncated {
+				t.Errorf("%s%s: %v %v", base, tc.fraction, i, r.Err())
 			}
 		}
 	}
@@ -445,7 +416,7 @@ func TestParseDateTimeReducedPrecision(t *testing.T) {
 func TestParseGapHintsUseKnownFacts(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ zone, input string }{{"America/New_York", "2026-03-08T02:30:00"}, {"Australia/Lord_Howe", "2026-10-04T02:15:00"}, {"Pacific/Apia", "2011-12-30T12:00:00"}} {
-		_, err := ParseDateTime(tc.input, WithZone(MustLoadZone(tc.zone)))
+		_, err := ParseDateTime(tc.input, MustLoadZone(tc.zone))
 		var detail *TimeError
 		if !errors.Is(err, ErrNonexistentTime) || !errors.As(err, &detail) {
 			t.Fatalf("%s: %v", tc.zone, err)
@@ -464,8 +435,8 @@ func TestParseDateTimeComponentErrors(t *testing.T) {
 	}{{"2026-13-01T12:00:00", "20261301T120000", ErrInvalidDate}, {"2026-02-30T12:00:00", "20260230T120000", ErrInvalidDate}, {"2026-01-01T25:00:00", "20260101T250000", ErrInvalidTime}, {"2026-01-01T12:60:00", "20260101T126000", ErrInvalidTime}, {"2026-01-01T12:00:60", "20260101T120060", ErrInvalidTime}} {
 		for _, input := range []string{tc.local, tc.compact, tc.local + "Z", tc.compact + "Z"} {
 			r := Parse(input)
-			if !errors.Is(r.Error, tc.want) {
-				t.Errorf("%s: %v want %v", input, r.Error, tc.want)
+			if !errors.Is(r.Err(), tc.want) {
+				t.Errorf("%s: %v want %v", input, r.Err(), tc.want)
 			}
 			if strings.HasSuffix(input, "Z") {
 				_, err := ParseInstant(input)
@@ -486,22 +457,22 @@ func TestParseDateTimeComponentErrors(t *testing.T) {
 	}
 }
 
-func TestParseOffsetSecondsStrict(t *testing.T) {
+func TestScanOffsetSecondsStrict(t *testing.T) {
 	t.Parallel()
 	for _, bad := range []string{"+09:00extra", "+09X00", "+-1:00", "+08:-5", "+09", "+24:00", "+09:60", ""} {
-		if _, err := parseOffsetSeconds(bad); err == nil {
-			t.Errorf("parseOffsetSeconds(%q) = nil, want error", bad)
+		if _, ok, _ := scanOffsetSeconds(bad, true); ok {
+			t.Errorf("scanOffsetSeconds(%q, true) ok = true, want false", bad)
 		}
 	}
 	for _, tc := range []struct {
 		in   string
 		want int
 	}{
-		{"+00:00", 0}, {"-00:00", 0}, {"+09:30", 9*3600 + 30*60}, {"-23:59", -(23*3600 + 59*60)},
+		{"Z", 0}, {"+00:00", 0}, {"-00:00", 0}, {"+09:30", 9*3600 + 30*60}, {"-23:59", -(23*3600 + 59*60)},
 	} {
-		got, err := parseOffsetSeconds(tc.in)
-		if err != nil || got != tc.want {
-			t.Errorf("parseOffsetSeconds(%q) = %d, %v; want %d, nil", tc.in, got, err, tc.want)
+		got, ok, shapeOK := scanOffsetSeconds(tc.in, true)
+		if !ok || !shapeOK || got != tc.want {
+			t.Errorf("scanOffsetSeconds(%q, true) = %d, %v, %v; want %d, true, true", tc.in, got, ok, shapeOK, tc.want)
 		}
 	}
 }
@@ -509,7 +480,7 @@ func TestParseOffsetSecondsStrict(t *testing.T) {
 func TestParseDateTimeNonexistentPreservesFullClock(t *testing.T) {
 	t.Parallel()
 	ny := MustLoadZone("America/New_York")
-	_, err := ParseDateTime("2026-03-08T02:30:45.123", WithZone(ny))
+	_, err := ParseDateTime("2026-03-08T02:30:45.123", ny)
 	if !errors.Is(err, ErrNonexistentTime) {
 		t.Fatalf("error = %v, want ErrNonexistentTime", err)
 	}
@@ -517,27 +488,29 @@ func TestParseDateTimeNonexistentPreservesFullClock(t *testing.T) {
 	if !ok {
 		t.Fatalf("error = %T, want *TimeError", err)
 	}
-	if !strings.Contains(te.Message, "2026-03-08T02:30:45.123") || !strings.Contains(te.Message, "America/New_York") {
-		t.Errorf("Message = %q, want full date/time 2026-03-08T02:30:45.123 and zone America/New_York", te.Message)
+	if te.Input != "2026-03-08T02:30:45.123" || te.Hint == "" {
+		t.Errorf("TimeError = %#v, want Input=2026-03-08T02:30:45.123 and non-empty hint", te)
 	}
-}
-
-func TestParseMetadataZoneAndReferenceInvariants(t *testing.T) {
-	t.Parallel()
-	tokyo := MustLoadZone("Asia/Tokyo")
-	ref := UnixMillis(1_774_612_800_000)
-
-	// WithZone(Zone{}) applies UTC and records normalized UTC in ParseResult.Zone and JSON.
-	rZero := Parse("2026-03-27T13:00:00", WithZone(Zone{}))
-	if !rZero.Zone.Equal(UTC) || rZero.Zone.IsZero() {
-		t.Errorf("WithZone(Zone{}) r.Zone = %#v, want normalized UTC", rZero.Zone)
-	}
-	raw, err := json.Marshal(rZero)
+	// LocalResolution.Only() carries both full clock and zone in Input without leaking zone ID into Message.
+	ldt, err := ParseLocalDateTime("2026-03-08T02:30:45.123")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"zone":"UTC"`) {
-		t.Errorf("WithZone(Zone{}) JSON = %s, want \"zone\":\"UTC\"", raw)
+	_, onlyErr := ldt.Resolve(ny).Only()
+	onlyTE, ok := errors.AsType[*TimeError](onlyErr)
+	if !ok || !strings.Contains(onlyTE.Input, "2026-03-08T02:30:45.123") || !strings.Contains(onlyTE.Input, "America/New_York") {
+		t.Errorf("Only() TimeError.Input = %q, want full clock and zone", onlyTE.Input)
+	}
+}
+
+func TestParseMetadataZoneInvariants(t *testing.T) {
+	t.Parallel()
+	tokyo := MustLoadZone("Asia/Tokyo")
+
+	// WithZone(Zone{}) applies UTC and records normalized UTC in ParseResult.Zone.
+	rZero := Parse("2026-03-27T13:00:00", WithZone(Zone{}))
+	if !rZero.Zone().Equal(UTC()) || rZero.Zone().IsZero() {
+		t.Errorf("WithZone(Zone{}) r.Zone() = %#v, want normalized UTC", rZero.Zone())
 	}
 
 	// Zone-free kinds and explicit-offset intervals must NOT leak cfg.zone.
@@ -549,27 +522,24 @@ func TestParseMetadataZoneAndReferenceInvariants(t *testing.T) {
 		"2026-03-27T00:00:00Z/2026-03-28T00:00:00Z",
 	} {
 		r := Parse(input, WithZone(tokyo))
-		if !r.Zone.IsZero() {
-			t.Errorf("Parse(%q, WithZone(Tokyo)).Zone = %v, want zero Zone", input, r.Zone)
+		if !r.Zone().IsZero() {
+			t.Errorf("Parse(%q, WithZone(Tokyo)).Zone = %v, want zero Zone", input, r.Zone())
 		}
 	}
 
 	// Mixed interval where one endpoint uses WithZone retains applied zone.
 	rMixed := Parse("2026-03-27T00:00:00/2026-03-28T00:00:00Z", WithZone(tokyo))
-	if !rMixed.Zone.Equal(tokyo) {
-		t.Errorf("mixed interval Zone = %v, want Asia/Tokyo", rMixed.Zone)
+	if !rMixed.Zone().Equal(tokyo) {
+		t.Errorf("mixed interval Zone = %v, want Asia/Tokyo", rMixed.Zone())
 	}
 
-	// Ambiguous slash date has zero Zone and preserves Reference on both parent and candidates.
-	rSlash := Parse("04/05/2026", WithZone(tokyo), WithReference(ref))
+	// Ambiguous slash date has zero Zone.
+	rSlash := Parse("04/05/2026", WithZone(tokyo))
 	if rSlash.Status() != StatusAmbiguous {
 		t.Fatalf("slash status = %s, want ambiguous", rSlash.Status())
 	}
-	if !rSlash.Zone.IsZero() {
-		t.Errorf("slash parent Zone = %v, want zero", rSlash.Zone)
-	}
-	if !rSlash.Reference.Equal(ref) {
-		t.Errorf("slash parent Reference = %v, want %v", rSlash.Reference, ref)
+	if !rSlash.Zone().IsZero() {
+		t.Errorf("slash parent Zone = %v, want zero", rSlash.Zone())
 	}
 }
 
@@ -578,22 +548,22 @@ func TestParseFormalDispatchAndParity(t *testing.T) {
 	// Plain words/strings must not be hijacked by P-prefix or /-contains into ErrInvalidFormat.
 	for _, input := range []string{"Paris", "PM", "N/A", "foo/bar", "2026/03/27"} {
 		r := Parse(input)
-		if !errors.Is(r.Error, ErrUnparseable) {
-			t.Errorf("Parse(%q) error = %v, want ErrUnparseable", input, r.Error)
+		if !errors.Is(r.Err(), ErrInvalidFormat) {
+			t.Errorf("Parse(%q) error = %v, want ErrInvalidFormat", input, r.Err())
 		}
 	}
 	// Genuine malformed duration/interval shapes remain ErrInvalidFormat.
 	for _, input := range []string{"P", "-P", "PT", "PTbad", "not-a-date/PT1H"} {
 		r := Parse(input)
-		if !errors.Is(r.Error, ErrInvalidFormat) {
-			t.Errorf("Parse(%q) error = %v, want ErrInvalidFormat", input, r.Error)
+		if !errors.Is(r.Err(), ErrInvalidFormat) {
+			t.Errorf("Parse(%q) error = %v, want ErrInvalidFormat", input, r.Err())
 		}
 	}
 	// Extended vs compact invalid date+offset must both report ErrInvalidDate.
 	for _, input := range []string{"2026-02-30T13:00:00+99:99", "20260230T130000+9999"} {
 		r := Parse(input)
-		if !errors.Is(r.Error, ErrInvalidDate) {
-			t.Errorf("Parse(%q) error = %v, want ErrInvalidDate", input, r.Error)
+		if !errors.Is(r.Err(), ErrInvalidDate) {
+			t.Errorf("Parse(%q) error = %v, want ErrInvalidDate", input, r.Err())
 		}
 	}
 	// RFC 3339 §5.6 lowercase t/z accepted in formal Parse.

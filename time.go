@@ -4,16 +4,15 @@ import (
 	"cmp"
 	"fmt"
 	"time"
-
-	"encoding/json/v2"
 )
 
-// Time represents a clock time without a date or timezone.
+// Time represents a valid clock time without a date or timezone.
+// The zero value represents midnight (00:00:00).
 type Time struct {
-	hour       int
-	minute     int
-	second     int
-	nanosecond int
+	nanosecond uint32 // 0..999_999_999
+	hour       uint8  // 0..23
+	minute     uint8  // 0..59
+	second     uint8  // 0..59
 }
 
 // NewTime creates a Time from hour, minute, and second.
@@ -35,30 +34,35 @@ func NewTimeNanos(hour, minute, second, nanosecond int) (Time, error) {
 }
 
 func timeFromComponents(hour, minute, second, nanosecond int) Time {
-	return Time{hour: hour, minute: minute, second: second, nanosecond: nanosecond}
+	return Time{
+		nanosecond: uint32(nanosecond), //nolint:gosec // Callers validate nanosecond in 0..999_999_999.
+		hour:       uint8(hour),        //nolint:gosec // Callers validate hour in 0..23.
+		minute:     uint8(minute),      //nolint:gosec // Callers validate minute in 0..59.
+		second:     uint8(second),      //nolint:gosec // Callers validate second in 0..59.
+	}
 }
 
-// TimeFromTime extracts the clock time from a time.Time.
-func TimeFromTime(t time.Time) Time {
+// TimeFromStd extracts the clock time from a time.Time.
+func TimeFromStd(t time.Time) Time {
 	h, m, s := t.Clock()
 	return timeFromComponents(h, m, s, t.Nanosecond())
 }
 
 // Hour returns the hour component (0-23).
-func (t Time) Hour() int { return t.hour }
+func (t Time) Hour() int { return int(t.hour) }
 
 // Minute returns the minute component (0-59).
-func (t Time) Minute() int { return t.minute }
+func (t Time) Minute() int { return int(t.minute) }
 
 // Second returns the second component (0-59).
-func (t Time) Second() int { return t.second }
+func (t Time) Second() int { return int(t.second) }
 
 // Nanosecond returns the nanosecond component (0-999999999).
-func (t Time) Nanosecond() int { return t.nanosecond }
+func (t Time) Nanosecond() int { return int(t.nanosecond) }
 
 // IsZero reports whether t is the zero value (midnight, 00:00:00.000000000).
 func (t Time) IsZero() bool {
-	return t.hour == 0 && t.minute == 0 && t.second == 0 && t.nanosecond == 0
+	return t == (Time{})
 }
 
 func (t Time) nanosSinceMidnight() int64 {
@@ -70,8 +74,7 @@ func (t Time) nanosSinceMidnight() int64 {
 
 // Equal reports whether t and other represent the same clock time.
 func (t Time) Equal(other Time) bool {
-	return t.hour == other.hour && t.minute == other.minute &&
-		t.second == other.second && t.nanosecond == other.nanosecond
+	return t == other
 }
 
 // Before reports whether t is before other.
@@ -86,12 +89,6 @@ func (t Time) After(other Time) bool {
 
 // String returns the canonical clock time as "HH:MM:SS[.fraction]".
 func (t Time) String() string {
-	if t.hour < 0 || t.hour > 99 || t.minute < 0 || t.minute > 99 || t.second < 0 || t.second > 99 || t.nanosecond < 0 || t.nanosecond > 999_999_999 {
-		if t.nanosecond == 0 {
-			return fmt.Sprintf("%02d:%02d:%02d", t.hour, t.minute, t.second)
-		}
-		return fmt.Sprintf("%02d:%02d:%02d.%09d", t.hour, t.minute, t.second, t.nanosecond)
-	}
 	var buf [18]byte
 	return string(appendTime(buf[:0], t))
 }
@@ -111,7 +108,7 @@ func appendTime(dst []byte, t Time) []byte {
 		return dst
 	}
 	dst = append(dst, '.')
-	return appendTrimmedNanos(dst, t.nanosecond)
+	return appendTrimmedNanos(dst, int(t.nanosecond))
 }
 
 func appendTrimmedNanos(dst []byte, ns int) []byte {
@@ -127,41 +124,24 @@ func appendTrimmedNanos(dst []byte, ns int) []byte {
 	return append(dst, frac[:end]...)
 }
 
-// MarshalJSON encodes the time as a JSON string.
-func (t Time) MarshalJSON() ([]byte, error) {
-	if msg := validateTimeComponents(t.hour, t.minute, t.second, t.nanosecond); msg != "" {
-		return nil, newTimeError(
-			ErrInvalidTime,
-			msg,
-			t.String(),
-			"marshal a Time constructed with NewTime or NewTimeNanos",
-		)
-	}
-	return json.Marshal(t.String())
+// AppendText appends the canonical clock time "HH:MM:SS[.fraction]" to b.
+func (t Time) AppendText(b []byte) ([]byte, error) {
+	return appendTime(b, t), nil
 }
 
-// UnmarshalJSON decodes the time from a JSON string
-// and replaces t. Callers must not read or write the same receiver concurrently.
-func (t *Time) UnmarshalJSON(b []byte) error {
-	value, err := unmarshalJSONString(b, "time")
+// MarshalText encodes t as "HH:MM:SS[.fraction]".
+func (t Time) MarshalText() ([]byte, error) {
+	return t.AppendText(make([]byte, 0, 18))
+}
+
+// UnmarshalText decodes t from "HH:MM:SS[.fraction]" and replaces t only after
+// validation succeeds. Callers must not read or write the same receiver concurrently.
+func (t *Time) UnmarshalText(text []byte) error {
+	parsed, err := parseWireTime(string(text))
 	if err != nil {
-		return err
+		return attachTextInput(err, text)
 	}
-	parsed, err := time.Parse("15:04:05", value)
-	if err != nil {
-		return newTimeErrorWithCause(
-			ErrInvalidTime,
-			err,
-			"time value is not a valid clock time",
-			value,
-			"use a clock time such as 13:30:45 or 13:30:45.123",
-		)
-	}
-	if err := requireJSONClock(value); err != nil {
-		return err
-	}
-	parsedTime := TimeFromTime(parsed)
-	*t = parsedTime
+	*t = parsed
 	return nil
 }
 

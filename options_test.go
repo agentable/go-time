@@ -1,24 +1,12 @@
 package gotime
 
-import (
-	"testing"
-
-	"golang.org/x/text/language"
-)
-
-func TestWithInputLocale(t *testing.T) {
-	cfg := &config{}
-	tag := language.MustParse("zh-Hans")
-	WithInputLocale(tag)(cfg)
-	if cfg.lang != tag {
-		t.Errorf("WithInputLocale set lang = %q, want %q", cfg.lang, tag)
-	}
-}
+import "testing"
 
 func TestWithZone(t *testing.T) {
-	cfg := &config{}
+	t.Parallel()
+
 	zone := MustLoadZone("Asia/Tokyo")
-	WithZone(zone)(cfg)
+	cfg := applyOptions([]Option{WithZone(zone)})
 	if !cfg.zoneSet {
 		t.Fatal("WithZone did not record option presence")
 	}
@@ -27,42 +15,41 @@ func TestWithZone(t *testing.T) {
 	}
 }
 
-func TestWithReference(t *testing.T) {
-	now := Now()
-	cfg := &config{}
-	WithReference(now)(cfg)
-	if !cfg.referenceSet {
-		t.Fatal("WithReference did not record option presence")
-	}
-	if !cfg.relativeTo.Equal(now) {
-		t.Error("WithReference did not set relativeTo correctly")
+func TestWithDateOrder(t *testing.T) {
+	t.Parallel()
+
+	cfg := applyOptions([]Option{WithDateOrder(DateOrderDayFirst)})
+	if cfg.dateOrder != DateOrderDayFirst {
+		t.Errorf("WithDateOrder set dateOrder = %v, want DateOrderDayFirst", cfg.dateOrder)
 	}
 }
 
-func TestOptions_Composable(t *testing.T) {
-	cfg := &config{}
-	enUS := language.MustParse("en-US")
-	for _, opt := range []Option{
-		WithInputLocale(enUS),
-		WithZone(MustLoadZone("America/New_York")),
-	} {
-		opt(cfg)
+func TestOptions_ComposableAndLastWriterWins(t *testing.T) {
+	t.Parallel()
+
+	ny := MustLoadZone("America/New_York")
+	tokyo := MustLoadZone("Asia/Tokyo")
+	cfg := applyOptions([]Option{
+		WithDateOrder(DateOrderMonthFirst),
+		WithZone(ny),
+		WithDateOrder(DateOrderDayFirst),
+		WithZone(tokyo),
+	})
+	if cfg.dateOrder != DateOrderDayFirst {
+		t.Errorf("dateOrder = %v, want DateOrderDayFirst (last writer wins)", cfg.dateOrder)
 	}
-	if cfg.lang != enUS {
-		t.Errorf("lang = %q, want %q", cfg.lang, enUS)
-	}
-	if cfg.zone.ID() != "America/New_York" {
-		t.Errorf("zone = %q, want %q", cfg.zone.ID(), "America/New_York")
+	if !cfg.zone.Equal(tokyo) {
+		t.Errorf("zone = %q, want Asia/Tokyo (last writer wins)", cfg.zone.ID())
 	}
 }
 
-func TestParsers_IgnoreNilOption(t *testing.T) {
+func TestParsers_IgnoreZeroOption(t *testing.T) {
 	t.Parallel()
 
 	t.Run("diagnostic parser", func(t *testing.T) {
 		t.Parallel()
 
-		result := Parse("2026-03-27", nil)
+		result := Parse("2026-03-27", Option{})
 		date, ok := result.Date()
 		if result.Status() != StatusResolved || !ok || date.String() != "2026-03-27" {
 			t.Fatalf("Parse() = %#v, want resolved Date 2026-03-27", result)
@@ -72,7 +59,7 @@ func TestParsers_IgnoreNilOption(t *testing.T) {
 	t.Run("typed parser", func(t *testing.T) {
 		t.Parallel()
 
-		date, err := ParseDate("2026-03-27", nil)
+		date, err := ParseDate("2026-03-27", Option{})
 		if err != nil {
 			t.Fatalf("ParseDate() error = %v", err)
 		}
@@ -80,14 +67,4 @@ func TestParsers_IgnoreNilOption(t *testing.T) {
 			t.Errorf("ParseDate() = %s, want 2026-03-27", got)
 		}
 	})
-}
-
-func TestOptions_LastWriterWins(t *testing.T) {
-	cfg := &config{}
-	WithInputLocale(language.MustParse("en-US"))(cfg)
-	zh := language.MustParse("zh-Hans")
-	WithInputLocale(zh)(cfg)
-	if cfg.lang != zh {
-		t.Errorf("lang = %q, want %q (last writer wins)", cfg.lang, zh)
-	}
 }

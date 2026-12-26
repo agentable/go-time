@@ -57,9 +57,9 @@ func TestNewTimeNanos_Invalid(t *testing.T) {
 
 func TestTimeFromTime(t *testing.T) {
 	ts := gtime.Date(2026, 3, 27, 15, 30, 45, 123456789, gtime.UTC)
-	ct := TimeFromTime(ts)
+	ct := TimeFromStd(ts)
 	if ct.Hour() != 15 || ct.Minute() != 30 || ct.Second() != 45 || ct.Nanosecond() != 123456789 {
-		t.Errorf("TimeFromTime() = %v, want 15:30:45.123456789", ct)
+		t.Errorf("TimeFromStd() = %v, want 15:30:45.123456789", ct)
 	}
 }
 

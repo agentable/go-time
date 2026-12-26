@@ -61,7 +61,7 @@ func TestDurationUnmarshalJSON_Zero(t *testing.T) {
 		t.Fatalf("Unmarshal error: %v", err)
 	}
 	if !d.IsZero() {
-		t.Errorf("expected zero duration, got %v", d.ISO8601())
+		t.Errorf("expected zero duration, got %v", d.String())
 	}
 }
 
@@ -105,7 +105,7 @@ func TestDurationJSONRoundTrip(t *testing.T) {
 				t.Errorf("Marshal after round-trip = %s, want %s", again, b)
 			}
 			if got.Nanoseconds() != tc.orig.Nanoseconds() {
-				t.Errorf("round-trip duration = %v, want %v", got.ISO8601(), tc.orig.ISO8601())
+				t.Errorf("round-trip duration = %v, want %v", got.String(), tc.orig.String())
 			}
 		})
 	}
@@ -117,8 +117,8 @@ func TestDurationUnmarshalJSON_Invalid(t *testing.T) {
 	if err == nil {
 		t.Fatal("Unmarshal(invalid duration) error = nil, want error")
 	}
-	if !errors.Is(err, errInvalidISO8601Duration) {
-		t.Errorf("Unmarshal(invalid duration) error = %v, want errInvalidISO8601Duration", err)
+	if !errors.Is(err, ErrInvalidDuration) {
+		t.Errorf("Unmarshal(invalid duration) error = %v, want ErrInvalidDuration", err)
 	}
 }
 
@@ -141,8 +141,8 @@ func TestDurationUnmarshalJSON_InvalidComponents(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Unmarshal(%q) error = nil, want error", tc.iso)
 			}
-			if !errors.Is(err, errInvalidISO8601Duration) {
-				t.Errorf("Unmarshal(%q) error = %v, want errInvalidISO8601Duration", tc.iso, err)
+			if !errors.Is(err, ErrInvalidDuration) {
+				t.Errorf("Unmarshal(%q) error = %v, want ErrInvalidDuration", tc.iso, err)
 			}
 		})
 	}
@@ -151,9 +151,9 @@ func TestDurationUnmarshalJSON_InvalidComponents(t *testing.T) {
 func TestDurationSignedISOParsing(t *testing.T) {
 	t.Parallel()
 	for _, d := range []Duration{Duration(-1 << 63), Duration(1<<63 - 1), -Nanosecond, 0, Nanosecond} {
-		got, err := ParseDuration(d.ISO8601())
+		got, err := ParseDuration(d.String())
 		if err != nil || got != d {
-			t.Errorf("%s: %v %v", d.ISO8601(), got, err)
+			t.Errorf("%s: %v %v", d.String(), got, err)
 		}
 	}
 	for _, tc := range []struct {
@@ -177,7 +177,7 @@ func TestDurationSignedISOParsing(t *testing.T) {
 			t.Errorf("wire %s: %v %v", tc.iso, decoded, err)
 		}
 		encoded, err := json.Marshal(decoded)
-		if err != nil || string(encoded) != `"`+tc.want.ISO8601()+`"` {
+		if err != nil || string(encoded) != `"`+tc.want.String()+`"` {
 			t.Errorf("canonical %s: %s %v", tc.iso, encoded, err)
 		}
 	}

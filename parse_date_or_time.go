@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-func tryParseDate(input string, cfg *config) (ParseResult, bool) {
+func tryParseDate(input string) (ParseResult, bool) {
 	switch len(input) {
 	case 10:
 		if input[4] == '-' && input[7] == '-' {
@@ -18,14 +18,14 @@ func tryParseDate(input string, cfg *config) (ParseResult, bool) {
 					return invalidResult(input, ErrInvalidDate, msg,
 						"Provide a valid calendar date, e.g. 2026-03-27"), true
 				}
-				return dateResult(input, dateFromComponents(year, time.Month(mon), day), cfg), true
+				return resolvedDate(input, dateFromComponents(year, time.Month(mon), day)), true
 			}
 		}
 		if input[4] == '-' && input[5] == 'W' && input[8] == '-' && isASCIIDigit(input[9]) {
 			year, okY := parseFourDigits(input[0:4])
 			week, okW := parseTwoDigits(input[6], input[7])
 			if okY && okW {
-				return parseISOWeekDate(input, year, week, int(input[9]-'0'), cfg), true
+				return parseISOWeekDate(input, year, week, int(input[9]-'0')), true
 			}
 		}
 	case 8:
@@ -41,7 +41,7 @@ func tryParseDate(input string, cfg *config) (ParseResult, bool) {
 			year, okY := parseFourDigits(input[0:4])
 			if okY && allASCIIDigits(input[5:8]) {
 				doy := int(input[5]-'0')*100 + int(input[6]-'0')*10 + int(input[7]-'0')
-				return parseOrdinalDate(input, year, doy, cfg), true
+				return parseOrdinalDate(input, year, doy), true
 			}
 		}
 		year, okY := parseFourDigits(input[0:4])
@@ -52,7 +52,7 @@ func tryParseDate(input string, cfg *config) (ParseResult, bool) {
 				return invalidResult(input, ErrInvalidDate, msg,
 					"Provide a valid calendar date, e.g. 20260327"), true
 			}
-			return dateResult(input, dateFromComponents(year, time.Month(mon), day), cfg), true
+			return resolvedDate(input, dateFromComponents(year, time.Month(mon), day)), true
 		}
 	case 7:
 		if input[4] == '-' {
@@ -66,34 +66,32 @@ func tryParseDate(input string, cfg *config) (ParseResult, bool) {
 		year, okY := parseFourDigits(input[0:4])
 		if okY && allASCIIDigits(input[4:7]) {
 			doy := int(input[4]-'0')*100 + int(input[5]-'0')*10 + int(input[6]-'0')
-			return parseOrdinalDate(input, year, doy, cfg), true
+			return parseOrdinalDate(input, year, doy), true
 		}
 	}
 	return ParseResult{}, false
 }
 
-func parseOrdinalDate(input string, year, doy int, cfg *config) ParseResult {
+func parseOrdinalDate(input string, year, doy int) ParseResult {
+	maxDay := 365
+	if isLeapYear(int64(year)) {
+		maxDay = 366
+	}
 	if doy < 1 || doy > 366 {
 		return invalidResult(input, ErrInvalidDate,
 			fmt.Sprintf("invalid ordinal day %d", doy),
 			"Ordinal day must be between 1 and 366")
 	}
-	t := time.Date(year, time.January, doy, 0, 0, 0, 0, time.UTC)
-	if t.Year() != year {
+	if doy > maxDay {
 		return invalidResult(input, ErrInvalidDate,
 			fmt.Sprintf("ordinal day %d does not exist in year %d", doy, year),
 			"Use 366 only for leap years; otherwise use an ordinal day between 1 and 365")
 	}
-	d, err := DateFromTime(t)
-	if err != nil {
-		return invalidResult(input, ErrOverflow,
-			fmt.Sprintf("ordinal date falls outside the supported civil domain: %q", input),
-			"Use a date whose year is between 0000 and 9999")
-	}
-	return dateResult(input, d, cfg)
+	serial := daysFromCivil(int64(year), time.January, 1) + int64(doy-1)
+	return resolvedDate(input, civilFromDays(serial))
 }
 
-func parseISOWeekDate(input string, year, week, weekday int, cfg *config) ParseResult {
+func parseISOWeekDate(input string, year, week, weekday int) ParseResult {
 	if week < 1 || week > 53 {
 		return invalidResult(input, ErrInvalidDate,
 			fmt.Sprintf("invalid ISO week %d", week),
@@ -104,49 +102,24 @@ func parseISOWeekDate(input string, year, week, weekday int, cfg *config) ParseR
 			fmt.Sprintf("invalid day of week %d", weekday),
 			"Day of week must be between 1 (Monday) and 7 (Sunday)")
 	}
-	t := isoWeekDate(year, week, weekday)
-	isoYear, isoWeek := t.ISOWeek()
-	if isoYear != year || isoWeek != week {
+	if week > isoWeeksInYear(year) {
 		return invalidResult(input, ErrInvalidDate,
 			fmt.Sprintf("ISO week %d does not exist in year %d", week, year),
 			"Use an ISO week that exists in the requested year")
 	}
-	d, err := DateFromTime(t)
-	if err != nil {
+	// Jan 4 is always in ISO week 1.
+	jan4 := daysFromCivil(int64(year), time.January, 4)
+	jan4ISOWD := (jan4+66+6)%7 + 1 // Monday=1 .. Sunday=7
+	serial := jan4 - (jan4ISOWD - 1) + int64((week-1)*7+(weekday-1))
+	if serial < minCivilDay || serial > maxCivilDay {
 		return invalidResult(input, ErrOverflow,
-			fmt.Sprintf("ISO week date falls outside the supported civil domain: %q", input),
+			"ISO week date falls outside the supported civil domain",
 			"Use a date whose year is between 0000 and 9999")
 	}
-	return dateResult(input, d, cfg)
+	return resolvedDate(input, civilFromDays(serial))
 }
 
-func dateResult(input string, d Date, cfg *config) ParseResult {
-	r := resolvedResult(input, KindDate, cfg)
-	r.date = d
-	return r
-}
-
-func isoWeekDate(year, week, weekday int) time.Time {
-	// Jan 4 is always in week 1 of the ISO year.
-	jan4 := time.Date(year, time.January, 4, 0, 0, 0, 0, time.UTC)
-	mon1 := jan4.AddDate(0, 0, -int(jan4.Weekday()-time.Monday+7)%7)
-	return mon1.AddDate(0, 0, (week-1)*7+(weekday-1))
-}
-
-func scan1Or2Digits(s string, i int) (val, next int, ok bool) {
-	if i >= len(s) || !isASCIIDigit(s[i]) {
-		return 0, i, false
-	}
-	val = int(s[i] - '0')
-	i++
-	if i < len(s) && isASCIIDigit(s[i]) {
-		val = val*10 + int(s[i]-'0')
-		i++
-	}
-	return val, i, true
-}
-
-func tryParseTime24(input string, cfg *config) (ParseResult, bool) {
+func tryParseTime24(input string) (ParseResult, bool) {
 	h, i, ok := scan1Or2Digits(input, 0)
 	if !ok || i+3 > len(input) || input[i] != ':' {
 		return ParseResult{}, false
@@ -169,26 +142,25 @@ func tryParseTime24(input string, cfg *config) (ParseResult, bool) {
 		}
 		i += 3
 		var okF bool
-		fracStr, i, okF = scanFraction(input, i)
+		fracStr, i, okF = scanFraction(input, i, true)
 		if !okF || i != len(input) {
 			return ParseResult{}, false
 		}
 	}
 	if validateTimeComponents(h, min, sec, 0) != "" {
 		return invalidResult(input, ErrInvalidTime,
-			fmt.Sprintf("invalid time %s", input),
+			"invalid clock time",
 			"Hours must be 0-23, minutes and seconds 0-59"), true
 	}
-	r := resolvedResult(input, KindTime, cfg)
 	ns, truncated := parseSecondFraction(fracStr)
-	r.timeVal = timeFromComponents(h, min, sec, ns)
+	var warnings []Warning
 	if truncated {
-		r.Warnings = append(r.Warnings, truncatedPrecisionWarning())
+		warnings = []Warning{truncatedPrecisionWarning()}
 	}
-	return r, true
+	return resolvedTime(input, timeFromComponents(h, min, sec, ns), warnings), true
 }
 
-func tryParseTime12(input string, cfg *config) (ParseResult, bool) {
+func tryParseTime12(input string) (ParseResult, bool) {
 	h, i, ok := scan1Or2Digits(input, 0)
 	if !ok {
 		return ParseResult{}, false
@@ -230,12 +202,12 @@ func tryParseTime12(input string, cfg *config) (ParseResult, bool) {
 	}
 	if h < 1 || h > 12 {
 		return invalidResult(input, ErrInvalidTime,
-			fmt.Sprintf("invalid 12-hour time %s", input),
+			"invalid 12-hour clock time",
 			"12-hour clock hours must be 1-12"), true
 	}
 	if min > 59 || sec > 59 {
 		return invalidResult(input, ErrInvalidTime,
-			fmt.Sprintf("invalid 12-hour time %s", input),
+			"invalid 12-hour clock time",
 			"12-hour clock hours must be 1-12, minutes and seconds 0-59"), true
 	}
 	if isAM && h == 12 {
@@ -244,7 +216,5 @@ func tryParseTime12(input string, cfg *config) (ParseResult, bool) {
 	if isPM && h != 12 {
 		h += 12
 	}
-	r := resolvedResult(input, KindTime, cfg)
-	r.timeVal = timeFromComponents(h, min, sec, 0)
-	return r, true
+	return resolvedTime(input, timeFromComponents(h, min, sec, 0), nil), true
 }

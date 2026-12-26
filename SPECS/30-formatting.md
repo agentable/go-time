@@ -1,21 +1,14 @@
-# Formatting Boundary
+# Formatting boundary
 
-## One Sentence
-
-go-time does not format. It provides semantic values and bridges to stdlib-compatible data; rendering belongs to the caller.
+`go-time` does not format for human display. It provides semantic values and
+bridges to standard-library types; localized rendering belongs to the caller.
 
 ## Rationale
 
-Time semantics and display semantics age at different speeds. ISO 8601, IANA zones, and Go's stdlib time model are long-lived. Locale display rules and CLDR data change frequently. Binding them together would make the foundation unstable.
-
-The package therefore owns only stable primitives:
-
-- `Instant`, `DateTime`, `Date`, `Time`
-- `Duration`, `Period`, `Interval`
-- `Zone`
-- parse diagnostics
-
-Callers render values using the bridges or public civil components.
+Time semantics (ISO 8601, IANA zones, exact nanosecond arithmetic) are stable
+over decades. Locale display rules and CLDR formatting change frequently.
+Keeping display out of `go-time` preserves zero dependencies and long-term
+stability.
 
 ## Bridges
 
@@ -24,56 +17,34 @@ func (i  Instant)  Std() time.Time
 func (dt DateTime) Std() time.Time
 func (iv Interval) StdRange() (start, end time.Time)
 func (d  Duration) Std() time.Duration
+func (z  Zone)     Location() *time.Location
 ```
 
-`Date` and `Time` are complete civil values without a timeline position. For
-pure display, read `Date.Year/Month/Day` or `Time.Hour/Minute/Second/Nanosecond`
-and render those components directly. Display requires no timezone resolution;
-a valid date remains displayable even when a region skipped that local day.
-
-They do not have total stdlib bridges. Only when the application needs an
-instant should it combine them as `LocalDateTime`, call `Resolve(Zone)`, and
-bridge a chosen `DateTime` candidate through `DateTime.Std()`.
-
-`Duration` also exposes clock slots:
+Convert standard-library values back with:
 
 ```go
-func (d Duration) Decompose() DurationComponents
-
-type DurationComponents struct {
-    Hours        int64
-    Minutes      int64
-    Seconds      int64
-    Milliseconds int64
-    Microseconds int64
-    Nanoseconds  int64
-}
+func InstantFromStd(t time.Time) Instant
+func DateTimeFromStd(t time.Time, z Zone) (DateTime, error)
+func DateFromStd(t time.Time) (Date, error)
+func TimeFromStd(t time.Time) Time
 ```
 
-`Period` exposes calendar slots directly through exported fields:
-
-```go
-p.Years
-p.Months
-p.Days
-```
-
-There is no `Period.Decompose()`.
-
-## Input Locale
-
-Parsing may accept `language.Tag` through `WithInputLocale`. This is a parsing hint only. Unicode `-u-` display extensions such as hour cycle, calendar, and numbering system are outside go-time. Controlled input phrase tables are part of parsing; they are not a display formatting layer.
+- `Date` and `Time` expose public civil components (`Year`/`Month`/`Day` and
+  `Hour`/`Minute`/`Second`/`Nanosecond`) without forcing timezone resolution.
+- `Period` exposes exported `Years`, `Months`, and `Days` fields directly.
+- `Duration.String()` returns canonical ISO 8601 (`"PT1H30M"`). For Go's
+  standard `"1h30m0s"` formatting, call `d.Std().String()`.
 
 ## Allowed
 
-- Return `time.Time`, `time.Duration`, `DurationComponents`, public civil components, and exported `Period` fields.
-- Accept `golang.org/x/text/language.Tag` as an input parsing hint.
-- Let callers use stdlib `time.Format`, external formatting packages, logs, templates, or any other renderer outside this module.
+- Standard-library bridges (`Std`, `StdRange`, `Location`, `*FromStd`),
+  canonical ISO 8601 `String()` / `AppendText` wire forms, and public civil
+  component accessors.
+- Callers rendering via `time.Time.Format`, external i18n/Intl formatters,
+  templates, or loggers outside this module.
 
 ## Forbidden
 
-- No formatter types in go-time.
-- No `Locale`, `HourCycle`, `Calendar`, or `Style` types.
-- No methods like `dt.Format(f)` or `d.Render(locale)`.
-- No CLDR, display-locale assets, or formatter data files in this repository.
-- No display i18n, CLDR, message-format, display-locale, or formatter dependency.
+- No formatter types, `Locale`, `HourCycle`, `Calendar`, or `Style` types.
+- No display methods (`Format`, `Render`) or CLDR display-locale assets.
+- No display i18n or formatting dependencies.

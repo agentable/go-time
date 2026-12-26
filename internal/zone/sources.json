@@ -1,8 +1,8 @@
 {
   "iana": {
-    "version": "2025b",
-    "url": "https://raw.githubusercontent.com/eggert/tz/7e1145bfdb9630c127841dc8ce808a937a300938/zone.tab",
-    "sha256": "586b4207e6c76722de82adcda6bf49d761f668517f45a673f64da83b333eecc4"
+    "version": "2026c",
+    "url": "https://raw.githubusercontent.com/eggert/tz/71f28b9ab3b67c0f9466803f6151812d4fc8e357/zone.tab",
+    "sha256": "7cc78ea166261b3dedf951cdd721051460851e6fcd96c12b8e3194cf25677f21"
   },
   "cldr_windows": {
     "version": "release-48-1",

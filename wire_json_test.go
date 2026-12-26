@@ -2,14 +2,16 @@ package gotime
 
 import (
 	"bytes"
+	jsonv1 "encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
+	"flag"
+	"log/slog"
 	"maps"
 	"strings"
 	"testing"
 	"time"
-
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 )
 
 func TestJSONUnmarshalStructuralErrors(t *testing.T) {
@@ -36,13 +38,13 @@ func TestJSONUnmarshalStructuralErrors(t *testing.T) {
 			"instant",
 			"instant",
 			map[string]any{"iso": "2026-03-27T13:30:45Z"},
-			UnixNanos(1),
+			UnixNano(1),
 		),
 		newJSONStructuralCase(
 			"datetime",
 			"datetime",
 			map[string]any{"instant": "2026-03-27T13:30:45Z", "zone": "UTC"},
-			mustDateTime(date, clock, UTC),
+			mustDateTime(date, clock, UTC()),
 		),
 		newJSONStructuralCase("duration", "duration", map[string]any{"iso": "PT1H"}, 90*Minute),
 		newJSONStructuralCase("period", "period", map[string]any{"value": "P1D"}, Period{Years: 1}),
@@ -50,7 +52,7 @@ func TestJSONUnmarshalStructuralErrors(t *testing.T) {
 			"interval",
 			"interval",
 			map[string]any{"start": "1970-01-01T00:00:00Z", "end": "1970-01-01T00:00:01Z"},
-			mustInterval(t, UnixNanos(0), UnixNanos(1)),
+			mustInterval(t, UnixNano(0), UnixNano(1)),
 		),
 		newJSONStructuralCase(
 			"zone",
@@ -89,24 +91,29 @@ func TestJSONUnmarshalStructuralErrors(t *testing.T) {
 				input     []byte
 				causeType string
 			}{
-				{name: "null", input: []byte(`null`)},
 				{name: "boolean", input: []byte(`false`), causeType: "semantic"},
 				{name: "array", input: []byte(`[]`), causeType: "semantic"},
 				{name: "malformed", input: []byte(`{"kind":`), causeType: "syntax"},
 				{name: "wrong field type", input: mustJSON(t, wrongType), causeType: "semantic"},
 				{name: "unknown member", input: mustJSON(t, unknown), causeType: "semantic"},
-				{name: "missing required field", input: mustJSON(t, missing)},
-				{name: "legacy object", input: mustJSON(t, legacy)},
+				{name: "missing required field", input: mustJSON(t, missing), causeType: "empty"},
+				{name: "legacy object", input: mustJSON(t, legacy), causeType: "semantic"},
 			}
+			isObject := tc.kind == "datetime" || tc.kind == "interval"
 			for _, failure := range cases {
 				t.Run(failure.name, func(t *testing.T) {
 					err := json.Unmarshal(failure.input, tc.target)
-					assertJSONStructuralError(t, err, failure.causeType)
+					assertJSONStructuralError(t, err, failure.causeType, isObject)
 					if !tc.unchanged() {
 						t.Fatalf("Unmarshal(%s) changed the receiver", failure.input)
 					}
 				})
 			}
+			t.Run("null resets to zero value", func(t *testing.T) {
+				if err := json.Unmarshal([]byte(`null`), tc.target); err != nil {
+					t.Fatalf("Unmarshal(null) error = %v, want nil", err)
+				}
+			})
 		})
 	}
 }
@@ -151,13 +158,13 @@ func TestJSONUnmarshalSemanticErrors(t *testing.T) {
 			"instant",
 			`"not-an-instant"`,
 			ErrInvalidFormat,
-			UnixNanos(1),
+			UnixNano(1),
 		),
 		newJSONSemanticCase(
 			"datetime",
 			`{"instant":"not-an-instant","zone":"UTC"}`,
 			ErrInvalidFormat,
-			mustDateTime(date, clock, UTC),
+			mustDateTime(date, clock, UTC()),
 		),
 		newJSONSemanticCase(
 			"duration",
@@ -175,7 +182,7 @@ func TestJSONUnmarshalSemanticErrors(t *testing.T) {
 			"interval",
 			`{"start":"not-an-instant","end":"1970-01-01T00:00:01Z"}`,
 			ErrInvalidFormat,
-			mustInterval(t, UnixNanos(0), UnixNanos(1)),
+			mustInterval(t, UnixNano(0), UnixNano(1)),
 		),
 		newJSONSemanticCase(
 			"zone",
@@ -199,10 +206,6 @@ func TestJSONUnmarshalSemanticErrors(t *testing.T) {
 			}
 			if detail.Hint == "" {
 				t.Fatalf("Unmarshal detail = %#v, want non-empty hint", detail)
-			}
-			causes, ok := detail.Unwrap().(interface{ Unwrap() []error })
-			if !ok || len(causes.Unwrap()) < 2 {
-				t.Fatalf("Unmarshal detail = %#v, want sentinel and underlying cause", detail)
 			}
 			if !tc.unchanged() {
 				t.Fatalf("Unmarshal(%s) changed the receiver", tc.input)
@@ -321,7 +324,7 @@ func mustJSON(t *testing.T, value any) []byte {
 	return b
 }
 
-func assertJSONStructuralError(t *testing.T, err error, causeType string) {
+func assertJSONStructuralError(t *testing.T, err error, causeType string, isObject bool) {
 	t.Helper()
 
 	if causeType == "syntax" {
@@ -330,6 +333,15 @@ func assertJSONStructuralError(t *testing.T, err error, causeType string) {
 		}
 		if _, ok := errors.AsType[*TimeError](err); ok {
 			t.Fatalf("Unmarshal error = %v, malformed JSON is rejected before the type decoder", err)
+		}
+		return
+	}
+
+	if causeType == "semantic" && !isObject {
+		// Scalar TextUnmarshaler types delegate non-string JSON token checks
+		// directly to encoding/json/v2.
+		if _, ok := errors.AsType[*json.SemanticError](err); !ok {
+			t.Fatalf("Unmarshal error = %v, want *json.SemanticError", err)
 		}
 		return
 	}
@@ -362,11 +374,11 @@ func TestJSONClockPrecision(t *testing.T) {
 		target    any
 		unchanged func() bool
 	}{
-		newJSONStructuralCase("instant", "instant", map[string]any{"iso": "2026-03-27T13:30:45%sZ"}, UnixNanos(1)),
+		newJSONStructuralCase("instant", "instant", map[string]any{"iso": "2026-03-27T13:30:45%sZ"}, UnixNano(1)),
 		newJSONStructuralCase("time", "time", map[string]any{"value": "13:30:45%s"}, clock),
 		newJSONStructuralCase("local", "local_datetime", map[string]any{"value": "2026-03-27T13:30:45%s"}, NewLocalDateTime(date, clock)),
-		newJSONStructuralCase("datetime", "datetime", map[string]any{"instant": "2026-03-27T13:30:45%sZ", "zone": "UTC"}, mustDateTime(date, clock, UTC)),
-		newJSONStructuralCase("interval", "interval", map[string]any{"start": "2026-03-27T13:30:45%sZ", "end": "2026-03-28T13:30:45%sZ"}, mustInterval(t, UnixNanos(0), UnixNanos(1))),
+		newJSONStructuralCase("datetime", "datetime", map[string]any{"instant": "2026-03-27T13:30:45%sZ", "zone": "UTC"}, mustDateTime(date, clock, UTC())),
+		newJSONStructuralCase("interval", "interval", map[string]any{"start": "2026-03-27T13:30:45%sZ", "end": "2026-03-28T13:30:45%sZ"}, mustInterval(t, UnixNano(0), UnixNano(1))),
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,7 +396,7 @@ func TestJSONClockPrecision(t *testing.T) {
 				before := mustJSON(t, tc.target)
 				err := json.Unmarshal(mustJSON(t, input), tc.target)
 				if len(fraction) > 10 {
-					assertJSONStructuralError(t, err, "")
+					assertJSONStructuralError(t, err, "", true)
 					if after := mustJSON(t, tc.target); !bytes.Equal(after, before) {
 						t.Fatalf("failed decode changed receiver: %s -> %s", before, after)
 					}
@@ -412,10 +424,10 @@ func TestIntervalJSONRejectsPrecisionCollapse(t *testing.T) {
 		{".1234567891", ".2"},
 		{".1", ".1234567892"},
 	} {
-		original := mustInterval(t, UnixNanos(0), UnixNanos(1))
+		original := mustInterval(t, UnixNano(0), UnixNano(1))
 		got := original
 		input := map[string]string{"start": "2026-03-27T13:30:45" + endpoints[0] + "Z", "end": "2026-03-27T13:30:45" + endpoints[1] + "Z"}
-		assertJSONStructuralError(t, json.Unmarshal(mustJSON(t, input), &got), "")
+		assertJSONStructuralError(t, json.Unmarshal(mustJSON(t, input), &got), "", true)
 		if got != original {
 			t.Fatal("failed precision decode changed interval")
 		}
@@ -436,9 +448,9 @@ func TestJSONUTCWireDomain(t *testing.T) {
 		{"9999-12-31T22:59:59-01:00", false},
 	} {
 		t.Run(tc.iso, func(t *testing.T) {
-			instant := UnixNanos(1)
-			interval := mustInterval(t, UnixNanos(0), UnixNanos(1))
-			dt := mustDateTime(mustDate(2026, time.January, 1), mustTime(0, 0, 0), UTC)
+			instant := UnixNano(1)
+			interval := mustInterval(t, UnixNano(0), UnixNano(1))
+			dt := mustDateTime(mustDate(2026, time.January, 1), mustTime(0, 0, 0), UTC())
 			cases := []struct {
 				value  any
 				target any
@@ -502,9 +514,9 @@ func TestJSONInstantProfile(t *testing.T) {
 		"2026-10-19T12:00:00Z\n",
 	} {
 		t.Run(input, func(t *testing.T) {
-			instant := UnixNanos(1)
-			interval := mustInterval(t, UnixNanos(0), UnixNanos(1))
-			datetime := mustDateTime(mustDate(2026, time.March, 27), mustTime(13, 30, 45), UTC)
+			instant := UnixNano(1)
+			interval := mustInterval(t, UnixNano(0), UnixNano(1))
+			datetime := mustDateTime(mustDate(2026, time.March, 27), mustTime(13, 30, 45), UTC())
 			for _, tc := range []struct {
 				name   string
 				wire   any
@@ -568,7 +580,7 @@ func TestJSONInstantNormalization(t *testing.T) {
 					t.Fatalf("unstable wire: %s -> %s", encoded, again)
 				}
 			}
-			datetime := mustDateTime(mustDate(2026, time.March, 27), mustTime(13, 30, 45), UTC)
+			datetime := mustDateTime(mustDate(2026, time.March, 27), mustTime(13, 30, 45), UTC())
 			before := mustJSON(t, datetime)
 			err := json.Unmarshal(mustJSON(t, map[string]string{"instant": tc.input, "zone": "UTC"}), &datetime)
 			if tc.input != tc.want {
@@ -585,7 +597,7 @@ func TestJSONInstantNormalization(t *testing.T) {
 	}
 }
 
-func TestJSONInstantCalendarErrorKeepsCause(t *testing.T) {
+func TestJSONInstantCalendarErrorReturnsErrInvalidDate(t *testing.T) {
 	t.Parallel()
 	const invalid = "2026-02-30T12:00:00Z"
 	for _, tc := range []struct {
@@ -598,9 +610,80 @@ func TestJSONInstantCalendarErrorKeepsCause(t *testing.T) {
 		{map[string]string{"instant": invalid, "zone": "UTC"}, new(DateTime)},
 	} {
 		err := json.Unmarshal(mustJSON(t, tc.wire), tc.target)
-		var cause *time.ParseError
-		if !errors.Is(err, ErrInvalidFormat) || !errors.As(err, &cause) {
-			t.Fatalf("Unmarshal(%v) = %v, want format error and stdlib parse cause", tc.wire, err)
+		var detail *TimeError
+		if !errors.Is(err, ErrInvalidDate) || !errors.As(err, &detail) || detail.Code != CodeInvalidDate || detail.Hint == "" {
+			t.Fatalf("Unmarshal(%v) = %v, want ErrInvalidDate with CodeInvalidDate and hint", tc.wire, err)
+		}
+	}
+}
+
+func TestTextCodecsInteropWithStdlib(t *testing.T) {
+	t.Parallel()
+
+	// 1. JSON map keys via TextMarshaler / TextUnmarshaler (both v2 and v1).
+	dateMap := map[Date]int{mustDate(2026, time.March, 27): 42}
+	raw, err := json.Marshal(dateMap)
+	if err != nil || string(raw) != `{"2026-03-27":42}` {
+		t.Fatalf("json/v2 Marshal(map[Date]int) = %s, %v", raw, err)
+	}
+	var gotDateMap map[Date]int
+	if err := json.Unmarshal(raw, &gotDateMap); err != nil || gotDateMap[mustDate(2026, time.March, 27)] != 42 {
+		t.Fatalf("json/v2 Unmarshal(map[Date]int) = %v, %v", gotDateMap, err)
+	}
+	rawV1, err := jsonv1.Marshal(dateMap)
+	if err != nil || string(rawV1) != `{"2026-03-27":42}` {
+		t.Fatalf("json/v1 Marshal(map[Date]int) = %s, %v", rawV1, err)
+	}
+	var gotV1 map[Date]int
+	if err := jsonv1.Unmarshal(rawV1, &gotV1); err != nil || gotV1[mustDate(2026, time.March, 27)] != 42 {
+		t.Fatalf("json/v1 Unmarshal(map[Date]int) = %v, %v", gotV1, err)
+	}
+
+	// 2. encoding/json v1 scalar round-trip.
+	for _, tc := range []struct {
+		name   string
+		val    any
+		target any
+		want   string
+	}{
+		{"instant", InstantFromStd(time.Date(2026, 3, 27, 4, 0, 0, 0, time.UTC)), new(Instant), `"2026-03-27T04:00:00Z"`},
+		{"date", mustDate(2026, 3, 27), new(Date), `"2026-03-27"`},
+		{"time", mustTime(13, 30, 45), new(Time), `"13:30:45"`},
+		{"local", NewLocalDateTime(mustDate(2026, 3, 27), mustTime(13, 30, 45)), new(LocalDateTime), `"2026-03-27T13:30:45"`},
+		{"duration", 90 * Minute, new(Duration), `"PT1H30M"`},
+		{"period", Period{Years: 1, Days: 2}, new(Period), `"P1Y2D"`},
+		{"zone", MustLoadZone("Asia/Tokyo"), new(Zone), `"Asia/Tokyo"`},
+	} {
+		b, err := jsonv1.Marshal(tc.val)
+		if err != nil || string(b) != tc.want {
+			t.Errorf("json/v1 Marshal(%s) = %s, %v; want %s", tc.name, b, err, tc.want)
+		}
+		if err := jsonv1.Unmarshal(b, tc.target); err != nil {
+			t.Errorf("json/v1 Unmarshal(%s) = %v", tc.name, err)
+		}
+	}
+
+	// 3. flag.TextVar support.
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	var d Date
+	var z Zone
+	fs.TextVar(&d, "date", Date{}, "calendar date")
+	fs.TextVar(&z, "zone", UTC(), "timezone")
+	if err := fs.Parse([]string{"-date=2026-03-27", "-zone=Asia/Tokyo"}); err != nil {
+		t.Fatalf("flag.TextVar parse: %v", err)
+	}
+	if d != mustDate(2026, 3, 27) || z.ID() != "Asia/Tokyo" {
+		t.Fatalf("flag.TextVar got date=%v zone=%v", d, z)
+	}
+
+	// 4. slog.NewTextHandler support.
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+	logger.Info("event", "date", d, "dur", 90*Minute, "zone", z)
+	logged := logBuf.String()
+	for _, want := range []string{"date=2026-03-27", "dur=PT1H30M", "zone=Asia/Tokyo"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("slog output %q missing %q", logged, want)
 		}
 	}
 }
@@ -620,7 +703,7 @@ func TestJSONInstantProfileLeavesHumanGrammarUnchanged(t *testing.T) {
 func TestConcreteValuesUseDirectJSON(t *testing.T) {
 	d := mustDate(2026, time.October, 20)
 	clock := mustTimeNanos(12, 30, 0, 100_000_000)
-	instant := InstantFromTime(time.Date(2026, time.October, 20, 12, 30, 0, 0, time.UTC))
+	instant := InstantFromStd(time.Date(2026, time.October, 20, 12, 30, 0, 0, time.UTC))
 	for _, tc := range []struct {
 		name   string
 		value  any
@@ -633,8 +716,8 @@ func TestConcreteValuesUseDirectJSON(t *testing.T) {
 		{"local", NewLocalDateTime(d, clock), new(LocalDateTime), `"2026-10-20T12:30:00.1"`},
 		{"duration", 1400 * Millisecond, new(Duration), `"PT1.4S"`},
 		{"period", Period{Months: 1}, new(Period), `"P1M"`},
-		{"zone", UTC, new(Zone), `"UTC"`},
-		{"datetime", mustDateTime(d, mustTime(12, 30, 0), UTC), new(DateTime), `{"instant":"2026-10-20T12:30:00Z","zone":"UTC"}`},
+		{"zone", UTC(), new(Zone), `"UTC"`},
+		{"datetime", mustDateTime(d, mustTime(12, 30, 0), UTC()), new(DateTime), `{"instant":"2026-10-20T12:30:00Z","zone":"UTC"}`},
 		{"interval", mustInterval(t, instant, instant), new(Interval), `{"start":"2026-10-20T12:30:00Z","end":"2026-10-20T12:30:00Z"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -661,12 +744,22 @@ func TestConcreteValuesUseDirectJSON(t *testing.T) {
 
 func BenchmarkJSONInstant(b *testing.B) {
 	for _, offset := range []string{"Z", "+08:00"} {
-		b.Run(offset, func(b *testing.B) {
+		b.Run("UnmarshalText_"+offset, func(b *testing.B) {
+			input := []byte("2026-10-21T09:30:01.123456789" + offset)
+			var instant Instant
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := instant.UnmarshalText(input); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run("JSONv2_"+offset, func(b *testing.B) {
 			input := []byte(`"2026-10-21T09:30:01.123456789` + offset + `"`)
 			var instant Instant
 			b.ReportAllocs()
 			for b.Loop() {
-				if err := instant.UnmarshalJSON(input); err != nil {
+				if err := json.Unmarshal(input, &instant); err != nil {
 					b.Fatal(err)
 				}
 			}

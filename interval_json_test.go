@@ -11,8 +11,8 @@ import (
 )
 
 func TestIntervalMarshalJSON(t *testing.T) {
-	start := UnixNanos(0)
-	end := UnixNanos(3_600_000_000_000) // +1h
+	start := UnixNano(0)
+	end := UnixNano(3_600_000_000_000) // +1h
 	iv := mustInterval(t, start, end)
 	b, err := json.Marshal(iv)
 	if err != nil {
@@ -84,7 +84,7 @@ func TestIntervalUnmarshalJSON_NormalizesOffsetInput(t *testing.T) {
 	if err := json.Unmarshal(input, &interval); err != nil {
 		t.Fatalf("Unmarshal() error = %v", err)
 	}
-	if !interval.Start().Equal(UnixNanos(0)) || !interval.End().Equal(UnixNanos(int64(time.Hour))) {
+	if !interval.Start().Equal(UnixNano(0)) || !interval.End().Equal(UnixNano(int64(time.Hour))) {
 		t.Fatalf("Unmarshal() = %v, want epoch through epoch+1h", interval)
 	}
 	got, err := json.Marshal(interval)
@@ -98,8 +98,8 @@ func TestIntervalUnmarshalJSON_NormalizesOffsetInput(t *testing.T) {
 }
 
 func TestIntervalJSONRoundTrip(t *testing.T) {
-	start := UnixNanos(1_000_000_007)
-	end := UnixNanos(2_000_000_009)
+	start := UnixNano(1_000_000_007)
+	end := UnixNano(2_000_000_009)
 	orig := mustInterval(t, start, end)
 	b, err := json.Marshal(orig)
 	if err != nil {
@@ -134,8 +134,8 @@ func TestIntervalMarshalJSON_RejectsInvalidPrivateValues(t *testing.T) {
 		{
 			name: "endpoint outside wire domain",
 			iv: Interval{
-				start: InstantFromTime(time.Date(10_000, time.January, 1, 0, 0, 0, 0, time.UTC)),
-				end:   InstantFromTime(time.Date(10_000, time.January, 2, 0, 0, 0, 0, time.UTC)),
+				start: InstantFromStd(time.Date(10_000, time.January, 1, 0, 0, 0, 0, time.UTC)),
+				end:   InstantFromStd(time.Date(10_000, time.January, 2, 0, 0, 0, 0, time.UTC)),
 			},
 			want: ErrOverflow,
 		},
@@ -201,8 +201,12 @@ func TestIntervalUnmarshalJSON_WrapsEndBeforeStartSentinel(t *testing.T) {
 	if strings.Contains(err.Error(), "gotime: ") {
 		t.Errorf("Unmarshal() Error() = %q, must not include package prefix", err.Error())
 	}
-	directErr := iv.UnmarshalJSON(raw)
-	if directErr == nil || directErr.Error() != "INTERVAL_END_BEFORE_START: interval end before start" {
-		t.Errorf("UnmarshalJSON() Error() = %v, want unprefixed TimeError text", directErr)
+	if err.Error() != "json: cannot unmarshal into Go type gotime.Interval: interval end before start: interval end must not be before start" &&
+		!strings.Contains(err.Error(), "interval end before start: interval end must not be before start") {
+		t.Errorf("Unmarshal() Error() = %q, want descriptive TimeError text", err.Error())
+	}
+	var te *TimeError
+	if !errors.As(err, &te) || te.Error() != "interval end before start: interval end must not be before start" {
+		t.Errorf("TimeError.Error() = %v, want descriptive TimeError text", te)
 	}
 }

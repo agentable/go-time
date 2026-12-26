@@ -1,10 +1,9 @@
 package gotime
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"time"
-
-	"encoding/json/v2"
 )
 
 // Interval is a half-open time range [start, end) bounded by two Instants.
@@ -166,85 +165,144 @@ func (iv Interval) Shift(d Duration) (Interval, error) {
 	return NewInterval(start, end)
 }
 
-// Expand returns a new Interval with start moved back by before and end moved forward by after.
-func (iv Interval) Expand(before, after Duration) (Interval, error) {
-	if before.IsNegative() {
-		return Interval{}, newTimeError(
-			ErrInvalidDuration,
-			"interval expansion before must not be negative",
-			before.String(),
-			"provide a non-negative duration for before",
-		)
-	}
-	if after.IsNegative() {
-		return Interval{}, newTimeError(
-			ErrInvalidDuration,
-			"interval expansion after must not be negative",
-			after.String(),
-			"provide a non-negative duration for after",
-		)
-	}
-	start, err := iv.start.Add(-before)
-	if err != nil {
-		return Interval{}, err
-	}
-	end, err := iv.end.Add(after)
-	if err != nil {
-		return Interval{}, err
-	}
-	return NewInterval(start, end)
-}
-
 // String returns the ISO 8601 interval notation "<start>/<end>".
 func (iv Interval) String() string {
-	return fmt.Sprintf("%s/%s", iv.start.String(), iv.end.String())
+	if iv.start.validateWire() == nil && iv.end.validateWire() == nil {
+		var buf [64]byte
+		b := appendInstant(buf[:0], iv.start)
+		b = append(b, '/')
+		b = appendInstant(b, iv.end)
+		return string(b)
+	}
+	return iv.start.String() + "/" + iv.end.String()
 }
 
-// MarshalJSON encodes iv as {"start":"<RFC3339Nano>","end":"<RFC3339Nano>"}.
-func (iv Interval) MarshalJSON() ([]byte, error) {
+// MarshalJSONTo encodes iv as {"start":"<RFC3339Nano>","end":"<RFC3339Nano>"}.
+func (iv Interval) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if _, err := NewInterval(iv.start, iv.end); err != nil {
-		return nil, err
+		return err
 	}
-	start, err := iv.start.wireISO()
-	if err != nil {
-		return nil, err
+	if err := iv.start.validateWire(); err != nil {
+		return err
 	}
-	end, err := iv.end.wireISO()
-	if err != nil {
-		return nil, err
+	if err := iv.end.validateWire(); err != nil {
+		return err
 	}
-	return json.Marshal(struct {
-		Start string `json:"start"`
-		End   string `json:"end"`
-	}{
-		Start: start,
-		End:   end,
-	})
+	var startBuf, endBuf [30]byte
+	startText := string(appendInstant(startBuf[:0], iv.start))
+	endText := string(appendInstant(endBuf[:0], iv.end))
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String("start")); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String(startText)); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String("end")); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.String(endText)); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
 }
 
-// UnmarshalJSON decodes iv from {"start":"<RFC3339Nano>","end":"<RFC3339Nano>"}
-// and replaces iv. Callers must not read or write the same receiver concurrently.
-func (iv *Interval) UnmarshalJSON(b []byte) error {
-	var wire struct {
-		Start string `json:"start"`
-		End   string `json:"end"`
+// UnmarshalJSONFrom decodes iv from {"start":"<RFC3339Nano>","end":"<RFC3339Nano>"}
+// and replaces iv only after validation succeeds. JSON null resets iv to its zero value.
+// Callers must not read or write the same receiver concurrently.
+func (iv *Interval) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	switch dec.PeekKind() {
+	case 0:
+		_, err := dec.ReadToken()
+		return err
+	case 'n':
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+		*iv = Interval{}
+		return nil
+	case '{':
+	default:
+		if err := dec.SkipValue(); err != nil {
+			return err
+		}
+		return newTimeError(
+			ErrInvalidFormat,
+			"interval JSON must be an object",
+			"",
+			"provide {\"start\":\"<RFC3339Nano>\",\"end\":\"<RFC3339Nano>\"}",
+		)
 	}
-	if err := unmarshalJSONWire(b, &wire); err != nil {
+	if _, err := dec.ReadToken(); err != nil {
 		return err
 	}
-	if err := requireJSONString("interval", "start", wire.Start); err != nil {
+	var startText, endText string
+	var seenStart, seenEnd bool
+	for dec.PeekKind() != '}' {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		key := keyTok.String()
+		valKind := dec.PeekKind()
+		if valKind == 0 {
+			_, err := dec.ReadToken()
+			return err
+		}
+		if key != "start" && key != "end" {
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+			return newTimeError(ErrInvalidFormat, "unknown field in interval JSON", "", "provide only start and end fields")
+		}
+		if valKind != '"' {
+			if err := dec.SkipValue(); err != nil {
+				return err
+			}
+			return newTimeError(
+				ErrInvalidFormat,
+				"interval field value must be a JSON string",
+				"",
+				"provide string values for start and end",
+			)
+		}
+		valTok, err := dec.ReadToken()
+		if err != nil {
+			return err
+		}
+		switch key {
+		case "start":
+			if seenStart {
+				return newTimeError(ErrInvalidFormat, "duplicate start field in interval JSON", "", "include start at most once")
+			}
+			seenStart = true
+			startText = valTok.String()
+		case "end":
+			if seenEnd {
+				return newTimeError(ErrInvalidFormat, "duplicate end field in interval JSON", "", "include end at most once")
+			}
+			seenEnd = true
+			endText = valTok.String()
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
 		return err
 	}
-	if err := requireJSONString("interval", "end", wire.End); err != nil {
-		return err
+	if !seenStart || startText == "" {
+		return newTimeError(ErrInvalidFormat, "interval start is required", "", "include a non-empty start field in interval JSON")
 	}
-	start, err := parseJSONInstant(wire.Start)
+	if !seenEnd || endText == "" {
+		return newTimeError(ErrInvalidFormat, "interval end is required", "", "include a non-empty end field in interval JSON")
+	}
+	start, err := parseWireInstant(startText)
 	if err != nil {
-		return err
+		return attachStringInput(err, startText)
 	}
-	end, err := parseJSONInstant(wire.End)
+	end, err := parseWireInstant(endText)
 	if err != nil {
-		return err
+		return attachStringInput(err, endText)
 	}
 	result, err := NewInterval(start, end)
 	if err != nil {

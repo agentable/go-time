@@ -7,11 +7,11 @@ import (
 )
 
 func TestUTC(t *testing.T) {
-	if UTC.ID() != "UTC" {
-		t.Errorf("UTC.ID() = %q, want %q", UTC.ID(), "UTC")
+	if UTC().ID() != "UTC" {
+		t.Errorf("UTC().ID() = %q, want %q", UTC().ID(), "UTC")
 	}
-	if UTC.Location() == nil {
-		t.Error("UTC.Location() must not be nil")
+	if UTC().Location() == nil {
+		t.Error("UTC().Location() must not be nil")
 	}
 }
 
@@ -27,9 +27,8 @@ func TestZone_Equal(t *testing.T) {
 		t.Error("different zones should not be equal")
 	}
 
-	utcCopy := UTC
-	if !UTC.Equal(utcCopy) {
-		t.Error("UTC should equal itself")
+	if !UTC().Equal(UTC()) {
+		t.Error("UTC() should equal itself")
 	}
 }
 
@@ -48,38 +47,11 @@ func TestZone_ZeroValue_NoPanic(t *testing.T) {
 	if got := z.String(); got != "UTC" {
 		t.Fatalf("zero Zone String() = %q, want UTC", got)
 	}
-	if !z.Equal(UTC) {
-		t.Fatal("zero Zone Equal(UTC) = false, want true")
+	if !z.Equal(UTC()) {
+		t.Fatal("zero Zone Equal(UTC()) = false, want true")
 	}
 	if z.Location() != time.UTC {
 		t.Errorf("zero Zone Location() = %v, want UTC", z.Location())
-	}
-}
-
-func TestZeroZoneSemanticsDoNotDependOnExportedUTC(t *testing.T) {
-	originalUTC := UTC
-	t.Cleanup(func() {
-		UTC = originalUTC
-	})
-	UTC = MustLoadZone("Asia/Tokyo")
-
-	encoded, err := (Zone{}).MarshalJSON()
-	if err != nil {
-		t.Fatalf("MarshalJSON(Zone{}) error = %v", err)
-	}
-	if got, want := string(encoded), `"UTC"`; got != want {
-		t.Errorf("MarshalJSON(Zone{}) = %s, want %s", got, want)
-	}
-
-	dt, err := DateTimeFromTime(time.Date(2026, time.March, 27, 4, 0, 0, 0, time.UTC), Zone{})
-	if err != nil {
-		t.Fatalf("DateTimeFromTime(Zone{}) error = %v", err)
-	}
-	if got := dt.Zone().ID(); got != "UTC" {
-		t.Errorf("DateTimeFromTime(Zone{}).Zone().ID() = %q, want UTC", got)
-	}
-	if got := dt.Std().Location(); got != time.UTC {
-		t.Errorf("DateTimeFromTime(Zone{}).Std().Location() = %v, want UTC", got)
 	}
 }
 
@@ -195,8 +167,8 @@ func TestZones_NewSlice(t *testing.T) {
 }
 
 func TestZoneCatalogVersion(t *testing.T) {
-	if got := ZoneCatalogVersion(); got != "2025b" {
-		t.Errorf("ZoneCatalogVersion() = %q, want 2025b", got)
+	if got := ZoneCatalogVersion(); got != "2026c" {
+		t.Errorf("ZoneCatalogVersion() = %q, want 2026c", got)
 	}
 }
 
@@ -254,6 +226,7 @@ func TestResolveZone_Windows(t *testing.T) {
 		want  string
 	}{
 		{"Eastern Standard Time", "America/New_York"},
+		{"eastern standard time", "America/New_York"},
 		{"China Standard Time", "Asia/Shanghai"},
 		{"Tokyo Standard Time", "Asia/Tokyo"},
 		{"W. Europe Standard Time", "Europe/Berlin"},

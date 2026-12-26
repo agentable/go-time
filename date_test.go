@@ -32,25 +32,25 @@ func TestNewDate_Invalid(t *testing.T) {
 func TestDateFromTime(t *testing.T) {
 	loc := time.FixedZone("JST", 9*3600)
 	ts := time.Date(2026, 3, 26, 23, 0, 0, 0, time.UTC).In(loc)
-	d, err := DateFromTime(ts)
+	d, err := DateFromStd(ts)
 	if err != nil {
-		t.Fatalf("DateFromTime() error = %v", err)
+		t.Fatalf("DateFromStd() error = %v", err)
 	}
 	if d.Year() != 2026 || d.Month() != time.March || d.Day() != 27 {
-		t.Errorf("DateFromTime() = %v, want 2026-03-27", d)
+		t.Errorf("DateFromStd() = %v, want 2026-03-27", d)
 	}
 }
 
 func TestDateFromTime_RejectsYearOutsideCivilDomain(t *testing.T) {
 	for _, year := range []int{-1, 10_000} {
 		t.Run(time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC).Format("2006"), func(t *testing.T) {
-			d, err := DateFromTime(time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC))
+			d, err := DateFromStd(time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC))
 			if !d.IsZero() || !errors.Is(err, ErrOverflow) {
-				t.Fatalf("DateFromTime(year %d) = %v, %v, want zero date and ErrOverflow", year, d, err)
+				t.Fatalf("DateFromStd(year %d) = %v, %v, want zero date and ErrOverflow", year, d, err)
 			}
 			var te *TimeError
 			if !errors.As(err, &te) || te.Hint == "" {
-				t.Fatalf("DateFromTime(year %d) error = %#v, want TimeError with hint", year, err)
+				t.Fatalf("DateFromStd(year %d) error = %#v, want TimeError with hint", year, err)
 			}
 		})
 	}
@@ -143,7 +143,7 @@ func TestDate_Add(t *testing.T) {
 	}
 }
 
-func TestDate_AddRejectsInvalidOrOutOfDomainResult(t *testing.T) {
+func TestDate_AddRejectsOutOfDomainResult(t *testing.T) {
 	tests := []struct {
 		name string
 		date Date
@@ -173,12 +173,6 @@ func TestDate_AddRejectsInvalidOrOutOfDomainResult(t *testing.T) {
 			date: mustDate(2026, time.January, 15),
 			add:  Days(math.MinInt32),
 			want: ErrOverflow,
-		},
-		{
-			name: "invalid zero receiver",
-			date: Date{},
-			add:  Period{},
-			want: ErrInvalidDate,
 		},
 	}
 
@@ -274,6 +268,33 @@ func TestDate_String(t *testing.T) {
 	}
 }
 
+func TestDate_ZeroValueIs0001Jan01(t *testing.T) {
+	var d Date
+	if !d.IsZero() {
+		t.Error("Date{}.IsZero() = false, want true")
+	}
+	if d.String() != "0001-01-01" {
+		t.Errorf("Date{}.String() = %q, want 0001-01-01", d.String())
+	}
+	if !d.Equal(DateTime{}.Date()) {
+		t.Errorf("Date{} = %v, want equal to DateTime{}.Date() = %v", d, DateTime{}.Date())
+	}
+	if d.Weekday() != time.Monday {
+		t.Errorf("Date{}.Weekday() = %v, want Monday", d.Weekday())
+	}
+	if d.YearDay() != 1 || d.DaysInMonth() != 31 {
+		t.Errorf("Date{} YearDay=%d DaysInMonth=%d, want 1 and 31", d.YearDay(), d.DaysInMonth())
+	}
+	y, w := d.ISOWeek()
+	if y != 1 || w != 1 {
+		t.Errorf("Date{}.ISOWeek() = (%d, %d), want (1, 1)", y, w)
+	}
+	y0 := mustDate(0, time.January, 1)
+	if y0.IsZero() {
+		t.Error("0000-01-01 should not be IsZero()")
+	}
+}
+
 func TestDate_Weekday(t *testing.T) {
 	tests := []struct {
 		date Date
@@ -283,25 +304,13 @@ func TestDate_Weekday(t *testing.T) {
 		{mustDate(2026, time.January, 1), time.Thursday},
 		{mustDate(2024, time.February, 29), time.Thursday}, // leap day
 		{mustDate(2026, time.April, 5), time.Sunday},
+		{mustDate(0, time.January, 1), time.Saturday},
+		{mustDate(9999, time.December, 31), time.Friday},
 	}
 	for _, tc := range tests {
-		got, err := tc.date.Weekday()
-		if err != nil {
-			t.Fatalf("%v.Weekday() error = %v", tc.date, err)
-		}
-		if got != tc.want {
+		if got := tc.date.Weekday(); got != tc.want {
 			t.Errorf("%v.Weekday() = %v, want %v", tc.date, got, tc.want)
 		}
-	}
-
-	for _, tc := range invalidDateQueryReceivers() {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.date.Weekday()
-			if got != time.Weekday(0) {
-				t.Errorf("Weekday() = %v, want zero weekday", got)
-			}
-			assertInvalidDateQueryError(t, err)
-		})
 	}
 }
 
@@ -313,25 +322,42 @@ func TestDate_ISOWeek(t *testing.T) {
 	}{
 		{mustDate(2026, time.January, 1), 2026, 1},
 		{mustDate(2025, time.December, 29), 2026, 1},
+		{mustDate(2020, time.December, 31), 2020, 53},
+		{mustDate(2021, time.January, 1), 2020, 53},
+		{mustDate(0, time.January, 1), -1, 52},
 	}
 	for _, tc := range tests {
-		year, week, err := tc.date.ISOWeek()
-		if err != nil {
-			t.Fatalf("%v.ISOWeek() error = %v", tc.date, err)
-		}
+		year, week := tc.date.ISOWeek()
 		if year != tc.wantYear || week != tc.wantWeek {
 			t.Errorf("%v.ISOWeek() = (%d, %d), want (%d, %d)", tc.date, year, week, tc.wantYear, tc.wantWeek)
 		}
 	}
+}
 
-	for _, tc := range invalidDateQueryReceivers() {
-		t.Run(tc.name, func(t *testing.T) {
-			year, week, err := tc.date.ISOWeek()
-			if year != 0 || week != 0 {
-				t.Errorf("ISOWeek() = (%d, %d), want (0, 0)", year, week)
+func TestDate_CalendarQueriesMatchStdlib(t *testing.T) {
+	t.Parallel()
+	years := []int{0, 1, 4, 100, 400, 1900, 1970, 1999, 2000, 2004, 2015, 2020, 2021, 2024, 2025, 2026, 2099, 2100, 9998, 9999}
+	for _, y := range years {
+		for _, m := range []time.Month{time.January, time.February, time.March, time.June, time.December} {
+			for _, day := range []int{1, 2, 3, 4, 15, daysInMonth(int64(y), m) - 1, daysInMonth(int64(y), m)} {
+				if day < 1 {
+					continue
+				}
+				d := mustDate(y, m, day)
+				std := time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
+				if got, want := d.Weekday(), std.Weekday(); got != want {
+					t.Fatalf("%s Weekday() = %v, want %v", d, got, want)
+				}
+				if got, want := d.YearDay(), std.YearDay(); got != want {
+					t.Fatalf("%s YearDay() = %d, want %d", d, got, want)
+				}
+				gotY, gotW := d.ISOWeek()
+				wantY, wantW := std.ISOWeek()
+				if gotY != wantY || gotW != wantW {
+					t.Fatalf("%s ISOWeek() = (%d,%d), want (%d,%d)", d, gotY, gotW, wantY, wantW)
+				}
 			}
-			assertInvalidDateQueryError(t, err)
-		})
+		}
 	}
 }
 
@@ -345,23 +371,9 @@ func TestDate_YearDay(t *testing.T) {
 		{mustDate(2024, time.December, 31), 366},
 	}
 	for _, tc := range tests {
-		got, err := tc.date.YearDay()
-		if err != nil {
-			t.Fatalf("%v.YearDay() error = %v", tc.date, err)
-		}
-		if got != tc.want {
+		if got := tc.date.YearDay(); got != tc.want {
 			t.Errorf("%v.YearDay() = %d, want %d", tc.date, got, tc.want)
 		}
-	}
-
-	for _, tc := range invalidDateQueryReceivers() {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.date.YearDay()
-			if got != 0 {
-				t.Errorf("YearDay() = %d, want 0", got)
-			}
-			assertInvalidDateQueryError(t, err)
-		})
 	}
 }
 
@@ -376,52 +388,7 @@ func TestDate_DaysInMonth(t *testing.T) {
 		{mustDate(2026, time.April, 10), 30},
 	}
 	for _, tc := range tests {
-		got, err := tc.date.DaysInMonth()
-		if err != nil {
-			t.Fatalf("%v.DaysInMonth() error = %v", tc.date, err)
-		}
-		if got != tc.want {
-			t.Errorf("%v.DaysInMonth() = %d, want %d", tc.date, got, tc.want)
-		}
-	}
-}
-
-func TestDate_DaysInMonth_RejectsInvalidYearOrMonth(t *testing.T) {
-	tests := []struct {
-		name string
-		date Date
-	}{
-		{name: "negative year", date: Date{year: -1, month: time.January}},
-		{name: "year above domain", date: Date{year: 10_000, month: time.January}},
-		{name: "zero month", date: Date{year: 2026, month: 0}},
-		{name: "month above domain", date: Date{year: 2026, month: 13}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.date.DaysInMonth()
-			if got != 0 {
-				t.Errorf("DaysInMonth() = %d, want 0", got)
-			}
-			assertInvalidDateQueryError(t, err)
-		})
-	}
-}
-
-func TestDate_DaysInMonth_DoesNotRequireValidDay(t *testing.T) {
-	tests := []struct {
-		date Date
-		want int
-	}{
-		{date: Date{year: 2024, month: time.February, day: 0}, want: 29},
-		{date: Date{year: 2026, month: time.February, day: 30}, want: 28},
-		{date: Date{year: 2026, month: time.April, day: 31}, want: 30},
-	}
-	for _, tc := range tests {
-		got, err := tc.date.DaysInMonth()
-		if err != nil {
-			t.Fatalf("%v.DaysInMonth() error = %v", tc.date, err)
-		}
-		if got != tc.want {
+		if got := tc.date.DaysInMonth(); got != tc.want {
 			t.Errorf("%v.DaysInMonth() = %d, want %d", tc.date, got, tc.want)
 		}
 	}
@@ -439,42 +406,10 @@ func TestDate_IsLeapYear(t *testing.T) {
 		{0, true},     // year zero is in the supported civil domain
 	}
 	for _, tc := range tests {
-		d := Date{year: tc.year}
+		d := mustDate(tc.year, time.January, 1)
 		if got := d.IsLeapYear(); got != tc.want {
 			t.Errorf("year %d: IsLeapYear() = %v, want %v", tc.year, got, tc.want)
 		}
-	}
-}
-
-func invalidDateQueryReceivers() []struct {
-	name string
-	date Date
-} {
-	return []struct {
-		name string
-		date Date
-	}{
-		{name: "zero value", date: Date{}},
-		{name: "invalid year", date: Date{year: -1, month: time.January, day: 1}},
-		{name: "invalid month", date: Date{year: 2026, month: 13, day: 1}},
-		{name: "invalid day", date: Date{year: 2026, month: time.February, day: 30}},
-	}
-}
-
-func assertInvalidDateQueryError(t *testing.T, err error) {
-	t.Helper()
-	if !errors.Is(err, ErrInvalidDate) {
-		t.Fatalf("error = %v, want ErrInvalidDate", err)
-	}
-	var te *TimeError
-	if !errors.As(err, &te) {
-		t.Fatalf("error = %T, want *TimeError", err)
-	}
-	if te.Code != CodeInvalidDate {
-		t.Errorf("TimeError.Code = %q, want %q", te.Code, CodeInvalidDate)
-	}
-	if te.Hint == "" {
-		t.Error("TimeError.Hint is empty")
 	}
 }
 
@@ -482,5 +417,67 @@ func TestDate_StringLeadingZeros(t *testing.T) {
 	d := mustDate(2026, time.January, 5)
 	if d.String() != "2026-01-05" {
 		t.Errorf("String() = %q, want %q", d.String(), "2026-01-05")
+	}
+}
+
+func TestDate_Add_NegatedPeriod(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		d    Date
+		p    Period
+		want Date
+	}{
+		{name: "days", d: mustDate(2026, time.March, 27), p: Days(3), want: mustDate(2026, time.March, 24)},
+		{name: "month clamps end of month", d: mustDate(2026, time.March, 31), p: Months(1), want: mustDate(2026, time.February, 28)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			negated, err := tc.p.Negate()
+			if err != nil {
+				t.Fatalf("Negate() error = %v", err)
+			}
+			got, err := tc.d.Add(negated)
+			if err != nil {
+				t.Fatalf("Add(%v.Negate()) error = %v", tc.p, err)
+			}
+			if !got.Equal(tc.want) {
+				t.Errorf("Add(%v.Negate()) = %v, want %v", tc.p, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDate_DaysUntil(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		d     Date
+		other Date
+		want  int
+	}{
+		{name: "same date", d: mustDate(2026, time.March, 27), other: mustDate(2026, time.March, 27), want: 0},
+		{name: "end of month to clamp target", d: mustDate(2026, time.January, 31), other: mustDate(2026, time.February, 28), want: 28},
+		{name: "across leap day", d: mustDate(2024, time.February, 28), other: mustDate(2024, time.March, 1), want: 2},
+		{name: "negative", d: mustDate(2026, time.March, 1), other: mustDate(2026, time.January, 31), want: -29},
+		{name: "large civil range", d: mustDate(1, time.January, 1), other: mustDate(9999, time.December, 31), want: 3652058},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := tc.d.DaysUntil(tc.other)
+			if got != tc.want {
+				t.Errorf("DaysUntil() = %d, want %d", got, tc.want)
+			}
+			reverse := tc.other.DaysUntil(tc.d)
+			if reverse != -tc.want {
+				t.Errorf("reverse DaysUntil() = %d, want %d", reverse, -tc.want)
+			}
+		})
 	}
 }

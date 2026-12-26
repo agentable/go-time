@@ -1,6 +1,21 @@
 package gotime
 
-import "testing"
+import (
+	"errors"
+	"testing"
+	"unsafe"
+)
+
+func TestParseResult_MemoryBudgets(t *testing.T) {
+	t.Parallel()
+
+	if got := unsafe.Sizeof(ParseResult{}); got > 144 {
+		t.Errorf("unsafe.Sizeof(ParseResult{}) = %d B, want <= 144 B", got)
+	}
+	if got := unsafe.Sizeof(Candidate{}); got > 96 {
+		t.Errorf("unsafe.Sizeof(Candidate{}) = %d B, want <= 96 B", got)
+	}
+}
 
 func TestParseResult_ZeroValue(t *testing.T) {
 	var r ParseResult
@@ -10,14 +25,17 @@ func TestParseResult_ZeroValue(t *testing.T) {
 	if r.Kind() != "" {
 		t.Errorf("zero ParseResult.Kind = %q, want empty", r.Kind())
 	}
-	if r.Warnings != nil {
-		t.Errorf("zero ParseResult.Warnings = %v, want nil", r.Warnings)
+	if r.Warnings() != nil {
+		t.Errorf("zero ParseResult.Warnings = %v, want nil", r.Warnings())
 	}
-	if r.Candidates != nil {
-		t.Errorf("zero ParseResult.Candidates = %v, want nil", r.Candidates)
+	if r.Candidates() != nil {
+		t.Errorf("zero ParseResult.Candidates = %v, want nil", r.Candidates())
 	}
-	if r.Error != nil {
-		t.Errorf("zero ParseResult.Error = %v, want nil", r.Error)
+	if r.Err() != nil {
+		t.Errorf("zero ParseResult.Err = %v, want nil", r.Err())
+	}
+	if r.Value() != nil {
+		t.Errorf("zero ParseResult.Value = %v, want nil", r.Value())
 	}
 }
 
@@ -51,7 +69,7 @@ func TestParseResult_Accessors_ZeroValue(t *testing.T) {
 	}
 }
 
-func TestParseResult_Accessors_ByKind(t *testing.T) {
+func TestParseResult_Accessors_ByKindAndValueSwitch(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -67,8 +85,12 @@ func TestParseResult_Accessors_ByKind(t *testing.T) {
 			wantKind: KindInstant,
 			assert: func(t *testing.T, r ParseResult) {
 				t.Helper()
-				if _, ok := r.Instant(); !ok {
+				v, ok := r.Instant()
+				if !ok {
 					t.Fatal("Instant() ok=false, want true")
+				}
+				if got, ok := r.Value().(Instant); !ok || !got.Equal(v) {
+					t.Fatalf("Value() = %T(%v), want Instant(%v)", r.Value(), r.Value(), v)
 				}
 			},
 		},
@@ -79,8 +101,12 @@ func TestParseResult_Accessors_ByKind(t *testing.T) {
 			wantKind: KindDateTime,
 			assert: func(t *testing.T, r ParseResult) {
 				t.Helper()
-				if _, ok := r.DateTime(); !ok {
+				v, ok := r.DateTime()
+				if !ok {
 					t.Fatal("DateTime() ok=false, want true")
+				}
+				if got, ok := r.Value().(DateTime); !ok || !got.Equal(v) {
+					t.Fatalf("Value() = %T(%v), want DateTime(%v)", r.Value(), r.Value(), v)
 				}
 			},
 		},
@@ -90,8 +116,12 @@ func TestParseResult_Accessors_ByKind(t *testing.T) {
 			wantKind: KindLocalDateTime,
 			assert: func(t *testing.T, r ParseResult) {
 				t.Helper()
-				if _, ok := r.LocalDateTime(); !ok {
+				v, ok := r.LocalDateTime()
+				if !ok {
 					t.Fatal("LocalDateTime() ok=false, want true")
+				}
+				if got, ok := r.Value().(LocalDateTime); !ok || !got.Equal(v) {
+					t.Fatalf("Value() = %T(%v), want LocalDateTime(%v)", r.Value(), r.Value(), v)
 				}
 			},
 		},
@@ -101,8 +131,12 @@ func TestParseResult_Accessors_ByKind(t *testing.T) {
 			wantKind: KindDate,
 			assert: func(t *testing.T, r ParseResult) {
 				t.Helper()
-				if _, ok := r.Date(); !ok {
+				v, ok := r.Date()
+				if !ok {
 					t.Fatal("Date() ok=false, want true")
+				}
+				if got, ok := r.Value().(Date); !ok || !got.Equal(v) {
+					t.Fatalf("Value() = %T(%v), want Date(%v)", r.Value(), r.Value(), v)
 				}
 			},
 		},
@@ -112,8 +146,12 @@ func TestParseResult_Accessors_ByKind(t *testing.T) {
 			wantKind: KindTime,
 			assert: func(t *testing.T, r ParseResult) {
 				t.Helper()
-				if _, ok := r.Time(); !ok {
+				v, ok := r.Time()
+				if !ok {
 					t.Fatal("Time() ok=false, want true")
+				}
+				if got, ok := r.Value().(Time); !ok || !got.Equal(v) {
+					t.Fatalf("Value() = %T(%v), want Time(%v)", r.Value(), r.Value(), v)
 				}
 			},
 		},
@@ -123,8 +161,12 @@ func TestParseResult_Accessors_ByKind(t *testing.T) {
 			wantKind: KindDuration,
 			assert: func(t *testing.T, r ParseResult) {
 				t.Helper()
-				if _, ok := r.Duration(); !ok {
+				v, ok := r.Duration()
+				if !ok {
 					t.Fatal("Duration() ok=false, want true")
+				}
+				if got, ok := r.Value().(Duration); !ok || got != v {
+					t.Fatalf("Value() = %T(%v), want Duration(%v)", r.Value(), r.Value(), v)
 				}
 			},
 		},
@@ -134,8 +176,12 @@ func TestParseResult_Accessors_ByKind(t *testing.T) {
 			wantKind: KindPeriod,
 			assert: func(t *testing.T, r ParseResult) {
 				t.Helper()
-				if _, ok := r.Period(); !ok {
+				v, ok := r.Period()
+				if !ok {
 					t.Fatal("Period() ok=false, want true")
+				}
+				if got, ok := r.Value().(Period); !ok || got != v {
+					t.Fatalf("Value() = %T(%v), want Period(%v)", r.Value(), r.Value(), v)
 				}
 			},
 		},
@@ -145,8 +191,12 @@ func TestParseResult_Accessors_ByKind(t *testing.T) {
 			wantKind: KindInterval,
 			assert: func(t *testing.T, r ParseResult) {
 				t.Helper()
-				if _, ok := r.Interval(); !ok {
+				v, ok := r.Interval()
+				if !ok {
 					t.Fatal("Interval() ok=false, want true")
+				}
+				if got, ok := r.Value().(Interval); !ok || !got.Equal(v) {
+					t.Fatalf("Value() = %T(%v), want Interval(%v)", r.Value(), r.Value(), v)
 				}
 			},
 		},
@@ -167,6 +217,50 @@ func TestParseResult_Accessors_ByKind(t *testing.T) {
 	}
 }
 
+func TestParseResult_ImmutabilityAndConstructors(t *testing.T) {
+	t.Parallel()
+
+	r := Parse("04/05/2026")
+	cands := r.Candidates()
+	cands[0] = Candidate{}
+	if _, ok := r.Candidates()[0].Date(); !ok {
+		t.Fatal("mutating returned Candidates() slice corrupted ParseResult")
+	}
+	invMut := Parse("not a time")
+	errCopy := invMut.Err()
+	errCopy.Message = "tampered"
+	if invMut.Err().Message == "tampered" {
+		t.Fatal("mutating returned Err() pointer corrupted ParseResult")
+	}
+
+	c1, err := NewCandidate(mustDate(2026, 4, 5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := NewCandidate(mustDate(2026, 5, 4))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ambig, err := NewAmbiguousResult("04/05/2026", []Candidate{c1, c2})
+	if err != nil || ambig.Status() != StatusAmbiguous || ambig.Kind() != KindDate {
+		t.Fatalf("NewAmbiguousResult = %v, %v", ambig, err)
+	}
+	if _, err := NewAmbiguousResult("04/05/2026", []Candidate{c1}); !errors.Is(err, ErrInvalidFormat) {
+		t.Fatalf("NewAmbiguousResult(<2) error = %v, want ErrInvalidFormat", err)
+	}
+	cDur, _ := NewCandidate(Hour)
+	if _, err := NewAmbiguousResult("mix", []Candidate{c1, cDur}); !errors.Is(err, ErrInvalidFormat) {
+		t.Fatalf("NewAmbiguousResult(mixed kinds) error = %v, want ErrInvalidFormat", err)
+	}
+	if _, err := NewResolvedResult("nil", nil); !errors.Is(err, ErrInvalidFormat) {
+		t.Fatalf("NewResolvedResult(nil) error = %v, want ErrInvalidFormat", err)
+	}
+	inv := NewInvalidResult("bad", nil)
+	if inv.Status() != StatusInvalid || !errors.Is(inv.Err(), ErrInvalidFormat) {
+		t.Fatalf("NewInvalidResult(nil) = %v, %v", inv.Status(), inv.Err())
+	}
+}
+
 func TestParseResult_Accessors_NonResolvedReturnFalse(t *testing.T) {
 	t.Parallel()
 
@@ -176,6 +270,9 @@ func TestParseResult_Accessors_NonResolvedReturnFalse(t *testing.T) {
 	}
 	if _, ok := r.Date(); ok {
 		t.Fatal("Date() ok=true, want false")
+	}
+	if r.Value() != nil {
+		t.Fatalf("invalid Value() = %v, want nil", r.Value())
 	}
 }
 
@@ -189,40 +286,7 @@ func TestParseResult_Accessors_AmbiguousReturnFalse(t *testing.T) {
 	if _, ok := r.Date(); ok {
 		t.Fatal("ambiguous Date() ok=true, want false")
 	}
-}
-
-func TestParseResult_HasZone(t *testing.T) {
-	tests := []struct {
-		name    string
-		input   string
-		hasZone bool
-		opts    []Option
-		status  Status
-	}{
-		{"RFC3339 UTC", "2026-03-27T04:00:00Z", true, nil, StatusResolved},
-		{"RFC3339 offset", "2026-03-27T13:00:00+09:00", true, nil, StatusResolved},
-		{"naive datetime", "2026-03-27T13:00:00", false, nil, StatusResolved},
-		{"date only", "2026-03-27", false, nil, StatusResolved},
-		{"compact UTC", "20260327T130000Z", true, nil, StatusResolved},
-		{"compact no offset", "20260327T130000", false, nil, StatusResolved},
-		{"time only", "13:00", false, nil, StatusResolved},
-		{"configured zone", "2026-03-27T13:00:00", false, []Option{WithZone(UTC)}, StatusResolved},
-		{"DST candidates", "2026-11-01T01:30:00", false, []Option{WithZone(MustLoadZone("America/New_York"))}, StatusAmbiguous},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			r := Parse(tc.input, tc.opts...)
-			if r.Status() != tc.status {
-				t.Fatalf("Parse(%q).Status = %s, want %s", tc.input, r.Status(), tc.status)
-			}
-			if r.HasZone != tc.hasZone {
-				t.Errorf("Parse(%q).HasZone = %v, want %v", tc.input, r.HasZone, tc.hasZone)
-			}
-			for _, candidate := range r.Candidates {
-				if candidate.Status() != StatusResolved || candidate.HasZone != tc.hasZone {
-					t.Errorf("candidate status/HasZone = %s/%v, want resolved/%v", candidate.Status(), candidate.HasZone, tc.hasZone)
-				}
-			}
-		})
+	if r.Value() != nil {
+		t.Fatalf("ambiguous Value() = %v, want nil", r.Value())
 	}
 }

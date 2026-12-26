@@ -91,7 +91,7 @@ func TestZoneNamedIdentity(t *testing.T) {
 				return
 			}
 			original := MustLoadZone("Asia/Tokyo")
-			instant := InstantFromTime(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+			instant := InstantFromStd(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 			before, err := instant.In(original)
 			if err != nil {
 				t.Fatal(err)
