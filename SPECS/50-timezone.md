@@ -22,10 +22,10 @@ func ZoneCatalogVersion() string
 
 - `UTC()` returns the immutable UTC `Zone` (function rather than mutable package variable).
 - `LoadZone` accepts exact canonical names and links from the bundled runtime
-  archive (plus `"UTC"`). Named zones are cached per process as immutable
-  snapshots with per-key singleflight deduplication; warm loads are lock-free
-  and zero-allocation. `"Local"` and empty strings are rejected with
-  `ErrInvalidZone`.
+  archive (plus `"UTC"`). Each archive entry caches one immutable snapshot
+  on first use. Concurrent lookups of the same name share that work. Warm
+  loads need no lock or allocation. `"Local"` and empty strings are rejected
+  with `ErrInvalidZone`.
 - `MustLoadZone` is the sole panicking constructor, intended only for fixed
   source-code constants.
 - `ResolveZone` accepts exact or ASCII case-insensitive IANA names/links and
@@ -60,10 +60,18 @@ representation.
 `Zone.Equal` compares pointer equality first, then identifier, source kind
 (named vs custom), and SHA-256 of the exact TZif bytes.
 
-First-time named loads search `ZONEINFO` (directory or cached `.zip` archive),
-standard Unix zoneinfo directories, and finally the bundled `zoneinfo.zip`
-archive. `ZONEINFO` is captured once per process. Missing or corrupt host
-entries fall through to later sources.
+`LoadZone`, `ResolveZone` and named-zone decoders use the same bundled
+`zoneinfo.zip` archive. They ignore `ZONEINFO` and system zone files so
+the same build projects an instant consistently across machines. For
+standard-library conversions, reuse `zone.Location()`. Calling
+`time.LoadLocation(zone.ID())` separately may select different rules.
+
+Adopt new rules by rebuilding and deploying with an updated archive.
+`ZoneCatalogVersion()` identifies the bundled tzdb release. A stored name
+carries no version, so a later build can project an instant differently.
+Applications that require exact replay should keep the instant, identifier
+and original TZif bytes together and use `LoadZoneFromTZData` both when
+creating the value and when reading it back.
 
 ## Generator provenance
 

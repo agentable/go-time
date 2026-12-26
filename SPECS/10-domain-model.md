@@ -2,20 +2,20 @@
 
 ## Value and wire identity
 
-Every concrete value is compact, immutable, and valid in its zero value. Use
-[API surface](70-api-surface.md) for construction and
-[computation](40-computation.md) for arithmetic.
+Each time value in the table has a valid zero value. Arithmetic returns new
+values and leaves its inputs unchanged. See [API surface](70-api-surface.md)
+for construction and [computation](40-computation.md) for arithmetic.
 
 | Value | Representation & authority | Wire codec |
 | --- | --- | --- |
 | `Instant` | 16 B pointer-free UTC timeline point (seconds since `0001-01-01T00:00:00Z` + nanoseconds). Runtime range follows `time.Time`, with separate checked epoch projections. | `TextAppender` / `TextMarshaler` / `TextUnmarshaler` (UTC RFC 3339Nano string) |
-| `DateTime` | 24 B pair of `Instant` + immutable `Zone`. `Instant` owns ordering and equality; `Zone` owns local `Date()` and `Time()` projection. | `json.MarshalerTo` / `json.UnmarshalerFrom` (`{"instant","zone"}`) |
+| `DateTime` | 24 B pair of `Instant` + immutable `Zone`. `Instant` determines ordering and equality. `Zone` determines local `Date()` and `Time()`. | JSON v2 object with `instant` and `zone` |
 | `LocalDateTime` | 12 B pointer-free civil `Date` + `Time` awaiting resolution against a `Zone`. | Text codec (`"YYYY-MM-DDTHH:MM:SS[.fraction]"`) |
 | `Date` | 4 B pointer-free Gregorian calendar day in years `0000..9999`. Every `Date` value is valid; all calendar queries (`Weekday`, `YearDay`, `ISOWeek`, `DaysInMonth`, `IsLeapYear`, `DaysUntil`) are total and error-free. | Text codec (`"YYYY-MM-DD"`) |
 | `Time` | 8 B pointer-free local clock reading with nanosecond precision. | Text codec (`"HH:MM:SS[.fraction]"`) |
 | `Duration` | 8 B signed `int64` exact elapsed nanoseconds. `String()` emits canonical ISO 8601 (`"PT1H30M"`, `"PT0S"`). | Text codec (ISO 8601 clock duration string) |
 | `Period` | 12 B calendar offset with signed `int32` `Years`, `Months`, `Days`. Overall direction requires a reference date. | Text codec (`"P1Y3M7D"`, `"P+1Y-2M+3D"`, `"P0D"`) |
-| `Interval` | 32 B pointer-free half-open UTC range `[start, end)`. Zero-length `[t, t)` is valid. | `json.MarshalerTo` / `json.UnmarshalerFrom` (`{"start","end"}`) |
+| `Interval` | 32 B pointer-free half-open UTC range `[start, end)`. Zero-length `[t, t)` is valid. | JSON v2 object with `start` and `end` |
 | `Zone` | 8 B handle to an immutable named or explicit TZif rule snapshot. | Text codec (named IANA ID, e.g. `"Asia/Tokyo"`) |
 
 ## Zero values
@@ -48,8 +48,10 @@ Every concrete value is compact, immutable, and valid in its zero value. Use
   `0000..9999` return `ErrOverflow`.
 - **DateTime & Interval objects**: Implement streaming `json.MarshalerTo` and
   `json.UnmarshalerFrom` as closed JSON objects. `DateTime` requires the
-  canonical UTC spelling of `instant` and a named IANA `zone`. Custom TZif
-  zones cannot be serialized by name and return `ErrInvalidZone`.
+  canonical UTC spelling of `instant` and a named IANA `zone`. Decoding
+  projects the instant with the reader's [bundled rules](50-timezone.md#zone-identity-and-sources).
+  The object stores no rule version or offset.
+  Custom TZif zones cannot be serialized by name and return `ErrInvalidZone`.
 - **Null and atomicity**: JSON `null` resets the destination to its zero value
   (matching standard Go `TextUnmarshaler` and `encoding/json/v2` conventions).
   Any decode error (malformed JSON, wrong JSON kind, unknown/duplicate/missing

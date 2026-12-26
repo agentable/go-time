@@ -122,44 +122,23 @@ func TestPeriod_SubOverflow(t *testing.T) {
 	}
 }
 
-func TestPeriod_AbsOverflow(t *testing.T) {
-	t.Parallel()
-
-	_, err := (Period{Months: math.MinInt32}).Abs()
-	if !errors.Is(err, ErrOverflow) {
-		t.Fatalf("Period{Months: math.MinInt32}.Abs() error = %v, want ErrOverflow", err)
-	}
-	var te *TimeError
-	if !errors.As(err, &te) || te.Hint == "" {
-		t.Fatalf("Abs() error = %#v, want *TimeError with Hint", err)
-	}
-}
-
-func TestPeriod_Abs(t *testing.T) {
-	t.Parallel()
-
-	got, err := (Period{Years: -1, Months: 2, Days: -3}).Abs()
-	if err != nil {
-		t.Fatalf("Abs() error = %v", err)
-	}
-	want := Period{Years: 1, Months: 2, Days: 3}
-	if got != want {
-		t.Fatalf("Abs() = %+v, want %+v", got, want)
-	}
-}
-
 func TestPeriod_MixedSignsCalendarDirection(t *testing.T) {
 	t.Parallel()
-	start, err := NewDate(2026, time.January, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	end, err := start.Add(Period{Months: 1, Days: -1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if end.String() != "2026-01-31" || end.Compare(start) <= 0 {
-		t.Fatalf("mixed-sign period moved %v to %v, want 2026-01-31", start, end)
+	p := Period{Months: 1, Days: -30}
+	for _, tc := range []struct {
+		start, end Date
+		days       int
+	}{
+		{mustDate(2026, time.January, 1), mustDate(2026, time.January, 2), 1},
+		{mustDate(2026, time.February, 1), mustDate(2026, time.January, 30), -2},
+	} {
+		end, err := tc.start.Add(p)
+		if err != nil || end != tc.end {
+			t.Fatalf("%s.Add(%v) = %v, %v, want %v", tc.start, p, end, err, tc.end)
+		}
+		if days := tc.start.DaysUntil(end); days != tc.days {
+			t.Errorf("%s.DaysUntil(%s) = %d, want %d", tc.start, end, days, tc.days)
+		}
 	}
 }
 

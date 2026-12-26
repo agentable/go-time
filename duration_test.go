@@ -1,6 +1,7 @@
 package gotime
 
 import (
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -97,23 +98,35 @@ func TestDuration_IsNegative(t *testing.T) {
 }
 
 func TestDuration_Abs(t *testing.T) {
-	d := -5 * Minute
-	if d.Abs() != 5*Minute {
-		t.Errorf("(-5*Minute).Abs() = %v, want 5m", d.Abs())
-	}
-	d2 := 5 * Minute
-	if d2.Abs() != 5*Minute {
-		t.Errorf("(5*Minute).Abs() = %v, want 5m", d2.Abs())
+	t.Parallel()
+	for _, tc := range []struct{ d, want Duration }{
+		{0, 0},
+		{-5 * Minute, 5 * Minute},
+		{5 * Minute, 5 * Minute},
+		{math.MinInt64 + 1, math.MaxInt64},
+		{math.MaxInt64, math.MaxInt64},
+	} {
+		if got, err := tc.d.Abs(); err != nil || got != tc.want {
+			t.Errorf("(%v).Abs() = %v, %v; want %v", tc.d, got, err, tc.want)
+		}
 	}
 }
 
-func TestDuration_AbsMinimumMatchesStdlib(t *testing.T) {
+func TestDuration_AbsRejectsOverflow(t *testing.T) {
 	t.Parallel()
 
-	d := Duration(math.MinInt64)
-	want := Duration(time.Duration(math.MinInt64).Abs())
-	if got := d.Abs(); got != want {
-		t.Fatalf("Duration(math.MinInt64).Abs() = %v, want %v", got, want)
+	a, b := UnixNano(math.MinInt64), UnixNano(0)
+	d, err := a.Sub(b)
+	if err != nil || d != math.MinInt64 {
+		t.Fatalf("a.Sub(b) = %v, %v, want minimum duration", d, err)
+	}
+	got, err := d.Abs()
+	var detail *TimeError
+	if got != 0 || !errors.Is(err, ErrOverflow) || !errors.As(err, &detail) || detail.Hint == "" {
+		t.Fatalf("minimum duration Abs() = %v, %v, want zero and ErrOverflow with hint", got, err)
+	}
+	if _, err := b.Sub(a); !errors.Is(err, ErrOverflow) {
+		t.Fatalf("b.Sub(a) error = %v, want ErrOverflow", err)
 	}
 }
 

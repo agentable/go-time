@@ -4,12 +4,12 @@ package gotime
 type DateOrder uint8
 
 const (
-	// DateOrderStrict infers order only when exactly one month/day interpretation
-	// is a valid calendar date; otherwise reports StatusAmbiguous / ErrAmbiguousDate.
+	// DateOrderStrict is the default. It accepts a unique valid date, reports
+	// ErrInvalidDate for none and leaves two distinct valid dates ambiguous.
 	DateOrderStrict DateOrder = iota
-	// DateOrderMonthFirst interprets slash dates as MM/DD/YYYY (e.g. US).
+	// DateOrderMonthFirst interprets slash dates with the month first.
 	DateOrderMonthFirst
-	// DateOrderDayFirst interprets slash dates as DD/MM/YYYY (e.g. GB/AU/EU).
+	// DateOrderDayFirst interprets slash dates with the day first.
 	DateOrderDayFirst
 )
 

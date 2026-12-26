@@ -12,7 +12,9 @@ import (
 // preserve wall-clock time across DST transitions and apply
 // end-of-month clamping for month/year arithmetic.
 //
-// Use Period for "next month", "in 7 days", recurring schedules.
+// Use Period for "next month", "in 7 days", and recurring schedules.
+// The direction of a mixed-sign offset depends on the starting date.
+// Use [Date.Add] followed by [Date.DaysUntil] to measure the change in days.
 // Use Duration for exact-time math.
 //
 // Fields are exported so callers can construct via struct literal:
@@ -52,19 +54,6 @@ func (p Period) Negate() (Period, error) {
 		)
 	}
 	return Period{Years: -p.Years, Months: -p.Months, Days: -p.Days}, nil
-}
-
-// Abs returns p with all fields made non-negative, or ErrOverflow when a component is math.MinInt32.
-func (p Period) Abs() (Period, error) {
-	if p.Years == math.MinInt32 || p.Months == math.MinInt32 || p.Days == math.MinInt32 {
-		return Period{}, newTimeError(
-			ErrOverflow,
-			"period absolute value overflows int32",
-			fmt.Sprintf("years=%d months=%d days=%d", p.Years, p.Months, p.Days),
-			"use smaller period components before taking the absolute value",
-		)
-	}
-	return Period{Years: int32Magnitude(p.Years), Months: int32Magnitude(p.Months), Days: int32Magnitude(p.Days)}, nil
 }
 
 // Add returns p + other componentwise, or ErrOverflow when a component exceeds int32.
@@ -253,13 +242,6 @@ func parsePeriodComponent(raw string) (int64, error) {
 		return 0, ErrOverflow
 	}
 	return n, nil
-}
-
-func int32Magnitude(n int32) int32 {
-	if n < 0 {
-		return -n
-	}
-	return n
 }
 
 func int64Magnitude(n int32) int64 {

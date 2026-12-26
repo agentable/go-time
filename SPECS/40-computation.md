@@ -13,15 +13,21 @@ within `0000..9999`. Both return a zero value and `ErrOverflow` on overflow.
 
 `Instant.Sub`, `DateTime.Sub`, and `Interval.Length` return exact elapsed
 `Duration` or `ErrOverflow`. Long intervals retain their endpoints even when
-their length exceeds `Duration`. `Duration.Abs()` matches stdlib saturation of
-`math.MinInt64` to `math.MaxInt64`.
+their length exceeds `Duration`. For the nonnegative distance between two
+instants, subtract the earlier instant from the later one.
+
+`Duration.Abs() (Duration, error)` returns the exact magnitude. Only
+`math.MinInt64` nanoseconds produces zero and `ErrOverflow`. Its magnitude is
+one nanosecond above the largest positive `Duration`. Call `d.Std().Abs()`
+to accept saturation and receive a `time.Duration`.
 
 ## Calendar arithmetic
 
 `Date.Add` and `DateTime.AddPeriod` apply years and months with end-of-month
 clamping (e.g., January 31 + 1 month → February 28 in a non-leap year) before
-adding calendar days. Arithmetic leaving years `0000..9999` returns
-`ErrOverflow`.
+adding calendar days. Only a final date outside years `0000..9999` returns
+`ErrOverflow`. Applying one month and minus 31 days together to 9999-12-01
+returns the same date. Applying the month separately would overflow.
 
 `DateTime.AddPeriod` preserves wall-clock `Time()` and resolves the target
 `LocalDateTime` in the original zone, returning a `LocalResolution` whose gap
@@ -32,8 +38,14 @@ calendar-day boundaries from `d` to `other`. Calendar queries (`Weekday`,
 `YearDay`, `ISOWeek`, `DaysInMonth`, `IsLeapYear`) are total O(1) integer
 operations.
 
-`Period.Add`, `Sub`, `Negate`, and `Abs` check each signed `int32` component
-and return `ErrOverflow` on overflow.
+`Period.Add`, `Sub` and `Negate` check each signed `int32` component and return
+`ErrOverflow` on overflow. Negating an offset cannot undo month-end clamping.
+
+A period has no absolute magnitude independent of a starting date. For
+example, `Period{Months: 1, Days: -30}` moves 2026-01-01 forward one day and
+2026-02-01 back two days. To measure the distance, apply the entire offset
+with `Date.Add`, check its error and compute `n := start.DaysUntil(end)`.
+The largest possible difference is 3,652,424 days, so `max(n, -n)` is safe.
 
 ## Ordering and intervals
 

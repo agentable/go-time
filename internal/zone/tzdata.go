@@ -3,7 +3,6 @@ package zone
 import (
 	"archive/zip"
 	_ "embed"
-	"io/fs"
 	"strings"
 	"sync"
 )
@@ -15,7 +14,7 @@ var bundledTZif string
 
 type bundledZoneIndex struct {
 	archive *zip.Reader
-	files   map[string]*zip.File
+	files   map[string]*bundledEntry
 	folded  map[string]string
 }
 
@@ -24,13 +23,15 @@ var bundledIndex = sync.OnceValues(func() (*bundledZoneIndex, error) {
 	if err != nil {
 		return nil, err
 	}
-	files := make(map[string]*zip.File, len(archive.File))
+	entries := make([]bundledEntry, len(archive.File))
+	files := make(map[string]*bundledEntry, len(archive.File))
 	folded := make(map[string]string, len(archive.File))
-	for _, entry := range archive.File {
+	for i, entry := range archive.File {
 		if !entry.Mode().IsRegular() {
 			continue
 		}
-		files[entry.Name] = entry
+		entries[i].file = entry
+		files[entry.Name] = &entries[i]
 		if lower, ok := asciiLower(entry.Name); ok {
 			folded[lower] = entry.Name
 		}
@@ -41,10 +42,6 @@ var bundledIndex = sync.OnceValues(func() (*bundledZoneIndex, error) {
 		folded:  folded,
 	}, nil
 })
-
-// bundledRulesCache caches immutable *Rules parsed from the compile-time
-// embedded zoneinfo.zip for bundled fallback loads.
-var bundledRulesCache sync.Map // map[string]*namedLoadEntry
 
 func asciiLower(s string) (string, bool) {
 	hasUpper := false
@@ -69,52 +66,4 @@ func asciiLower(s string) (string, bool) {
 		buf[i] = b
 	}
 	return string(buf), true
-}
-
-func readBundledZone(name string) ([]byte, error) {
-	idx, err := bundledIndex()
-	if err != nil {
-		return nil, err
-	}
-	entry, ok := idx.files[name]
-	if !ok {
-		return nil, fs.ErrNotExist
-	}
-	file, err := entry.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	return readTZif(file)
-}
-
-func loadBundledRules(name string) (*Rules, error) {
-	idx, err := bundledIndex()
-	if err != nil {
-		return nil, err
-	}
-	entry, ok := idx.files[name]
-	if !ok {
-		return nil, fs.ErrNotExist
-	}
-	v, ok := bundledRulesCache.Load(name)
-	if !ok {
-		v, _ = bundledRulesCache.LoadOrStore(name, &namedLoadEntry{})
-	}
-	slot := v.(*namedLoadEntry)
-	slot.once.Do(func() {
-		file, err := entry.Open()
-		if err != nil {
-			slot.err = err
-			return
-		}
-		data, err := readTZif(file)
-		_ = file.Close()
-		if err != nil {
-			slot.err = err
-			return
-		}
-		slot.rules, slot.err = loadRules(name, data, false)
-	})
-	return slot.rules, slot.err
 }

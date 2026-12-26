@@ -2,16 +2,16 @@
 
 ## Overview
 
-Parsing converts formal time strings (root package `gotime`) and optional
-multi-locale natural-language expressions (subpackage `gotime/natural`) into
-typed value objects. Determinism wins: formal ISO 8601 / RFC 3339 formats are
-always tried first.
+The root package `gotime` parses formal time strings. The optional
+[`natural` package](../natural/) tries formal input first, then applies
+the requested locale's grammar when the formal parser rejects the format.
 
 There are two entry layers in `gotime`:
 
 - **Typed parsers**: `ParseInstant`, `ParseDateTime`, `ParseLocalDateTime`,
   `ParseDate`, `ParseTime`, `ParseDuration`, `ParsePeriod`, `ParseInterval`.
-  Each returns `(T, error)` and accepts only the context/options applicable to `T`.
+  Each returns `(T, error)`. Only `ParseDate` and `ParseInterval` accept
+  variadic options.
 - **Diagnostic parser**: `Parse(input string, opts ...Option) ParseResult`.
   Never returns a Go `error`; semantic states (`StatusResolved`,
   `StatusAmbiguous`, `StatusInvalid`) live on the immutable `ParseResult`.
@@ -63,12 +63,14 @@ func WithDateOrder(order DateOrder) Option
 
 - `WithZone(Zone{})` explicitly selects UTC. Omitting `WithZone` leaves formal
   local datetimes as `KindLocalDateTime`.
-- Typed signatures require or restrict options at compile time:
-  - `ParseInstant(s)`, `ParseLocalDateTime(s)`, `ParseTime(s)`,
-    `ParseDuration(s)`, `ParsePeriod(s)` take no options.
-  - `ParseDateTime(s, zone)` requires `zone`.
-  - `ParseDate(s, opts...)` accepts `WithDateOrder`.
-  - `ParseInterval(s, opts...)` accepts `WithZone`.
+- `ParseInstant(s)`, `ParseLocalDateTime(s)`, `ParseTime(s)`,
+  `ParseDuration(s)` and `ParsePeriod(s)` take no options.
+- `ParseDateTime(s, zone)` requires a zone and a local date-time. An input
+  with an explicit offset yields `ErrIncompatibleTypes`. Use `ParseInstant`
+  followed by `Instant.In(zone)` for that input.
+- `ParseDate(s, opts...)` and `ParseInterval(s, opts...)` share the same
+  `Option` type. Use `WithDateOrder` for slash dates and `WithZone` for
+  local date-time endpoints. The compiler accepts either option at both calls.
 
 ## ParseResult, Candidate, and Value
 
@@ -85,11 +87,11 @@ value types with all fields unexported:
 - `ParseResult` has no JSON codec; serialize concrete values directly.
 - Minimal invariant-enforcing constructors (`NewCandidate`, `NewResolvedResult`,
   `NewAmbiguousResult`, `NewInvalidResult`) allow companion packages such as
-  `gotime/natural` to produce valid `ParseResult` values.
+  `natural` to produce valid `ParseResult` values.
 
 ## Ambiguity and intervals
 
-- **Slash dates**: With `DateOrderStrict`, zero valid calendar interpretations
+- **Slash dates**: With the default `DateOrderStrict`, zero valid calendar interpretations
   return `ErrInvalidDate`, one resolves cleanly, and two distinct valid dates
   return `StatusAmbiguous` (`ErrAmbiguousDate` in typed `ParseDate`) with two
   `Candidate` values carrying `WarnInferredCalendar`.
@@ -121,9 +123,15 @@ Options (`natural.Option` value struct): `WithZone`, `WithReference`, `WithDateO
 
 - **Locales (zero external dependencies)**: ASCII case-insensitive BCP-47
   matching for `ar`, `en`, `hi`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`,
-  `zh-Hans`, and `zh-Hant` (bare `zh` without script is unsupported). For slash
-  dates, `en-US` implies month-first and `en-GB`/`en-AU` imply day-first unless
-  overridden by `WithDateOrder`.
+  `zh-Hans`, and `zh-Hant` (bare `zh` without script is unsupported).
+- **Slash-date order** follows the source's format. All locales, including
+  `en-US`, `en-GB` and `en-AU`, default to `DateOrderStrict`. For example,
+  `13/02/2026` resolves to February 13, while `04/05/2026` yields two candidates.
+  If a source requires a fixed order, pass `natural.WithDateOrder` to
+  `natural.Parse`. Month-first order rejects `13/02/2026` with `ErrInvalidDate`.
+  Typed helpers report ambiguity before checking the requested kind. Both
+  `natural.ParseDate` and `natural.ParseDuration` report `ErrAmbiguousDate` for
+  `04/05/2026`.
 - **Formal-first**: `natural.Parse` runs `gotime.Parse` first and falls back to
   the controlled grammar only when formal parsing reports `ErrInvalidFormat` on
   non-empty input.

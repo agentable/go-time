@@ -1,38 +1,33 @@
-# go-time
+# Contributing to go-time
 
-Zero-dependency Go time values, parsing, and checked arithmetic for
-`github.com/agentable/go-time`. Use the README for caller examples and the
-specifications for public contracts.
+Start with the [caller examples](README.md). Trace elapsed time through
+`Instant` and calendar changes through civil values. Preserve precision, zone
+rules and every unresolved alternative until the caller makes a choice.
 
 ## Commands
 
-Run these from the repository root with Go 1.27.5.
+Run from the module root with the Go version in [go.mod](go.mod).
 
 | Command | Purpose |
 | --- | --- |
-| `task deps:update` | Update and tidy module dependencies |
-| `go fix ./...` | Apply fixes supported by the current Go toolchain |
+| `go test ./...` | Check the core, natural input, zone rules and generator |
 | `task test` | Run the race-enabled suite and executable examples |
 | `task lint` | Check module tidiness, formatting, vet, and golangci-lint |
-| `task verify` | Run dependency, lint, YAML, race, and vulnerability checks |
+| `task verify` | Download dependencies and run lint, YAML, race and vulnerability checks |
+
+Use `go fix ./...` or `task deps:update` only for requested source or
+dependency maintenance. Both can change files.
 
 ## Working in this repository
 
-Trace elapsed arithmetic in instants and calendar arithmetic in civil values.
-Preserve the original precision, the supplied zone rules, and any unresolved
-alternatives at the API boundary.
-
-1. Read the owning specification and inspect the public entry point, callers,
-   tests, and generators before editing. Reproduce bugs at the nearest public
-   entry point and start with a small end-to-end change.
-2. For implementation work, consult two relevant references when available.
-   Use their terminology and comparable behavior to test local design choices.
-3. Prefer standard-library behavior and existing helpers. Preserve exact
-   arithmetic, explicit context, zero external dependencies, and typed errors.
-   Keep edits scoped and preserve local changes in nested repositories.
-4. Verify observable behavior with the focused suite and `task verify`.
-   Report failed and skipped checks and reconcile any drift between code,
-   contracts, and examples.
+1. Check Git status and preserve local work, including nested repositories.
+   Read the relevant specification, public API, callers, tests and generators.
+2. Reproduce failures at the public entry point. For implementation work,
+   compare two relevant references when available and permitted.
+3. Make the smallest complete change. Prefer existing helpers and the Go
+   standard library. Keep the module free of external dependencies.
+4. Test the affected behavior, run `task verify` and report failures or skips.
+   Keep examples and specifications aligned with observable behavior.
 
 ## Architecture
 
@@ -40,19 +35,19 @@ alternatives at the API boundary.
 | --- | --- |
 | Root package (`gotime`) | Compact value types, checked arithmetic, formal parser, and native text/JSON v2 codecs |
 | `natural/` | Optional multi-locale natural-language parser layered on `gotime` |
-| `internal/zone/` | Bundled TZif data, process-cached immutable snapshots, and O(1) civil-time resolution |
-| `internal/zone/gen/` | Unified locked generator for IANA catalog, Windows mapping, and provenance verification |
+| `internal/zone/` | Local time resolution using bundled named rules or caller-supplied TZif snapshots |
+| `internal/zone/gen/` | IANA catalog and Windows mapping generation from locked inputs |
 
-Keep calendar periods and elapsed durations in separate types. Keep display,
-persistence, and scheduling policy in callers. A single parser drives both
-diagnostic and typed results. A single civil-time resolver handles both formal
-and natural input.
+Keep typed parsers consistent with `Parse`. Route local times from formal
+and natural input through the same resolver. Use the locale for grammar and
+an explicit date order for slash dates. Leave presentation, persistence and
+scheduling to callers.
 
 ## Specification index
 
 | Specification | Read for |
 | --- | --- |
-| [Overview](SPECS/00-overview.md) | Scope, ownership, and verification |
+| [Overview](SPECS/00-overview.md) | Scope, ownership and dependencies |
 | [Domain model](SPECS/10-domain-model.md) | Value identities, zero values, and wire formats |
 | [Parsing](SPECS/20-parsing.md) | Input domains, context, and ambiguity |
 | [Formatting](SPECS/30-formatting.md) | Bridges to standard-library and caller formatters |
@@ -64,28 +59,26 @@ and natural input.
 
 ## Coding constraints
 
-- Keep the module zero-dependency (Go standard library only).
 - Return stable error identities through `errors.Is` and keep structured
   details accessible through `errors.As`. Never interpolate untrusted caller
-  input into `TimeError.Message` or `TimeError.Hint`; raw input belongs solely
+  input into `TimeError.Message` or `TimeError.Hint`. Store raw input only
   in `TimeError.Input`.
-- For time arithmetic, write the distinct operation directly. Use
-  `dt.Add(24 * Hour)` for elapsed time and `dt.AddPeriod(Days(1))` for a
-  calendar date change.
+- Keep `dt.Add(24 * Hour)` distinct from `dt.AddPeriod(Days(1))`. The latter
+  returns a `LocalResolution`. Test unique, skipped and repeated local times.
 - Keep value receivers immutable and assign decoded values only after
   validation. Keep `ParseResult`, `Candidate`, `LocalDateTime`, and
   `LocalResolution` internals private.
+- Keep named zone lookup independent of host files and `ZONEINFO`. Use
+  `LoadZoneFromTZData` for document rules and synthetic transitions.
 - Regenerate catalogs via `internal/zone/gen` from locked inputs in
   `internal/zone/sources.json`, keeping IANA `zone.tab` and `zoneinfo.zip`
   versions in lockstep.
 
 ### Forbidden
 
-- Introduce external runtime dependencies, hidden clocks or process-local
-  timezone defaults, implicit lossy conversions, display formatters, or
-  scheduling policy.
-- Reimplement a dependency to work around a defect, encode prose as unused
-  runtime data, add policy-only gates, or add tests that only mirror specs.
+- Hidden clocks, implicit system time zones and silent loss of precision.
+- Private replacements for faulty dependencies, unused runtime copies of
+  prose, policy-only checks and tests that repeat specification text.
 
 ## Dependency issue reporting
 

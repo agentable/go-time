@@ -3,7 +3,9 @@ package gotime_test
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	gotime "github.com/agentable/go-time"
@@ -62,6 +64,36 @@ func Example_naturalParse() {
 
 	// Output:
 	// 2026-03-31
+}
+
+func Example_slashDateOrder() {
+	const input = "04/05/2026"
+	result := natural.Parse(input, "en-US")
+	fmt.Println(result.Status(), len(result.Candidates()))
+
+	// The source specifies day first, independently of the grammar.
+	result = natural.Parse(input, "en-US", natural.WithDateOrder(gotime.DateOrderDayFirst))
+	if d, ok := result.Date(); ok {
+		fmt.Println(d)
+	}
+
+	// Output:
+	// ambiguous 2
+	// 2026-05-04
+}
+
+func ExampleDuration_Abs() {
+	d, err := (-5 * gotime.Minute).Abs()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(d)
+	_, err = gotime.Duration(math.MinInt64).Abs()
+	fmt.Println(errors.Is(err, gotime.ErrOverflow))
+
+	// Output:
+	// PT5M
+	// true
 }
 
 // Calendar math preserves wall-clock time across DST transitions and clamps

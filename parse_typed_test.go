@@ -212,7 +212,7 @@ func TestParseDate_Resolves(t *testing.T) {
 }
 
 func TestParseDate_AmbiguousReturnsError(t *testing.T) {
-	// 04/05/2026 with no locale → Ambiguous (both interpretations valid)
+	// 04/05/2026 with no date order → Ambiguous (both interpretations valid)
 	_, err := ParseDate("04/05/2026")
 	if err == nil {
 		t.Fatal("expected error, got nil")

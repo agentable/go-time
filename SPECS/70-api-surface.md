@@ -1,8 +1,8 @@
 # API surface
 
-Callers use the root `gotime` package for formal values, parsing, timezone
-snapshots, and checked arithmetic, and optionally `gotime/natural` for
-multi-locale natural-language input.
+Import `github.com/agentable/go-time` as `gotime` for formal values, parsing,
+time zone snapshots and checked arithmetic. Add
+`github.com/agentable/go-time/natural` for natural-language input.
 
 | Operation | Entry points | Caller obligation |
 | --- | --- | --- |
@@ -11,9 +11,12 @@ multi-locale natural-language input.
 | Bridge stdlib `time` | `InstantFromStd`, `DateTimeFromStd`, `DateFromStd`, `TimeFromStd`, `Instant.In`, `DateTime.In`, `Std`, `StdRange`, `Zone.Location` | Handle `ErrOverflow` where civil year `0000..9999` can overflow |
 | Convert Unix epochs | `Unix`, `UnixMilli`, `UnixNano`, `Instant.Unix`, `Instant.UnixMilli`, `Instant.UnixNano` | Handle `ErrOverflow` on checked conversions |
 | Parse formal input | `Parse`, `ParseInstant`, `ParseDateTime(s, zone)`, `ParseLocalDateTime`, `ParseDate(s, opts...)`, `ParseTime`, `ParseDuration`, `ParsePeriod`, `ParseInterval(s, opts...)` | Handle status/errors; pass `WithZone` / `WithDateOrder` where applicable |
-| Parse natural input (`gotime/natural`) | `natural.SupportsLocale`, `natural.Parse`, `natural.ParseDateTime`, `natural.ParseDate`, `natural.ParseDuration`, `natural.ParsePeriod` | Supply explicit BCP-47 locale, `Zone`, and reference `Instant` |
+| Parse natural input | `natural.SupportsLocale`, `natural.Parse` | Supply a BCP-47 locale for grammar. Use `natural.WithDateOrder` for a known slash-date order. Relative dates and date-times require `WithZone` and `WithReference` from `natural`. |
+| Parse a date or date-time | `natural.ParseDate`, `natural.ParseDateTime` | Supply text, locale, `Zone` and reference `Instant`. |
+| Parse a span | `natural.ParseDuration`, `natural.ParsePeriod` | Supply text and locale. |
 | Resolve local time | `LocalDateTime.Resolve`, `LocalResolution.{Status,Zone,Local,Candidates,Only,Earliest,Latest}` | Choose explicit policy for DST gaps and folds |
 | Durations, periods, intervals | `Nanosecond`..`Hour`, `Years`, `Months`, `Days`, `Period{...}`, `NewInterval`, `NewIntervalStartingAt`, `NewIntervalEndingAt` | Keep elapsed `Duration` and calendar `Period` distinct |
+| Measure distance | `Date.DaysUntil`, `Instant.Sub`, `DateTime.Sub`, `Duration.Abs` | Choose calendar days or elapsed time. Handle `ErrOverflow` for subtraction and duration magnitude. |
 | Load zones | `UTC()`, `LoadZone`, `LoadZoneFromTZData`, `MustLoadZone`, `ResolveZone`, `Zones`, `ZoneCatalogVersion` | Retain custom TZif source bytes separately if persisting |
 | Construct parse results | `NewCandidate`, `NewResolvedResult`, `NewAmbiguousResult`, `NewInvalidResult` | Supply concrete `Value` and homogeneous candidates |
 
@@ -32,14 +35,13 @@ multi-locale natural-language input.
 
 ## Ownership and concurrency
 
-- Every value type (`Instant`, `DateTime`, `LocalDateTime`, `Date`, `Time`,
-  `Duration`, `Period`, `Interval`, `Zone`, `LocalResolution`, `ParseResult`,
-  `Candidate`, `Option`) is immutable by value.
+- Value-receiver methods leave the receiver unchanged. A caller that writes
+  the exported fields of a `Period` needs exclusive access to that variable.
 - All slice-returning accessors (`Zones()`, `ParseResult.Warnings()`,
   `ParseResult.Candidates()`, `Candidate.Warnings()`,
   `LocalResolution.Candidates()`) return fresh caller-owned copies so concurrent
   reads and caller mutations never alias internal state.
 - Pointer decoders (`UnmarshalText`, `UnmarshalJSONFrom`) require caller-owned
   exclusive access and assign only after full validation.
-- Named zone loading is safe for concurrent use across goroutines via per-key
-  singleflight and immutable cached snapshots.
+- Each bundled name initializes its immutable snapshot once, safely across
+  concurrent lookups.

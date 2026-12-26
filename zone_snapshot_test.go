@@ -1,82 +1,12 @@
 package gotime
 
 import (
-	"bytes"
 	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 	"time"
 )
-
-func TestZoneEncodingKeepsLoadedRules(t *testing.T) {
-	if os.Getenv("GOTIME_RULE_TEST") != "1" {
-		dir := t.TempDir()
-		cmd := exec.Command(os.Args[0], "-test.run=^TestZoneEncodingKeepsLoadedRules$")
-		cmd.Env = append(os.Environ(), "GOTIME_RULE_TEST=1", "ZONEINFO="+dir)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("subprocess: %v\n%s", err, output)
-		}
-		return
-	}
-	dir := os.Getenv("ZONEINFO")
-	if err := os.MkdirAll(filepath.Join(dir, "America"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "America", "New_York")
-	writeRules := func(offset int32) {
-		if err := os.WriteFile(path, snapshotTZif(nil, nil, []int32{offset}, ""), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeRules(-12 * 3600)
-	z, err := LoadZone("America/New_York")
-	if err != nil {
-		t.Fatal(err)
-	}
-	i, err := ParseInstant("9999-12-31T12:00:00Z")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dt, err := i.In(z)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, off := dt.Std().Zone(); off != -12*3600 {
-		t.Fatalf("loaded ZONEINFO offset = %d, want %d", off, -12*3600)
-	}
-	before, err := json.Marshal(dt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	zoneBefore, err := json.Marshal(z)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeRules(14 * 3600)
-	for step := range 2 {
-		after, err := json.Marshal(dt)
-		if err != nil || !bytes.Equal(before, after) {
-			t.Errorf("step %d: %s %v want %s", step, after, err, before)
-		}
-		zoneAfter, err := json.Marshal(z)
-		if err != nil || !bytes.Equal(zoneBefore, zoneAfter) {
-			t.Errorf("zone step %d: %s %v", step, zoneAfter, err)
-		}
-		if step == 0 {
-			var decoded DateTime
-			if err := json.Unmarshal(before, &decoded); err != nil || !decoded.Zone().Equal(z) {
-				t.Errorf("decode should reuse cached named snapshot: %v %v", decoded, err)
-			}
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-}
 
 func TestDateTimeConstructionAndWireDomains(t *testing.T) {
 	t.Parallel()
@@ -105,27 +35,12 @@ func TestDateTimeConstructionAndWireDomains(t *testing.T) {
 }
 
 func TestZoneResolutionShortRulePeriod(t *testing.T) {
-	if os.Getenv("GOTIME_SHORT_RULE_TEST") != "1" {
-		dir := t.TempDir()
-		cmd := exec.Command(os.Args[0], "-test.run=^TestZoneResolutionShortRulePeriod$")
-		cmd.Env = append(os.Environ(), "GOTIME_SHORT_RULE_TEST=1", "ZONEINFO="+dir)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("subprocess: %v\n%s", err, output)
-		}
-		return
-	}
-	dir := os.Getenv("ZONEINFO")
-	if err := os.MkdirAll(filepath.Join(dir, "America"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	t.Parallel()
 	// Six-minute rule period at offset -600 seconds.
 	t1 := time.Date(2026, 1, 1, 0, 2, 0, 0, time.UTC).Unix()
 	t2 := time.Date(2026, 1, 1, 0, 8, 0, 0, time.UTC).Unix()
 	data := snapshotTZif([]int64{t1, t2}, []byte{1, 0}, []int32{0, -600}, "")
-	if err := os.WriteFile(filepath.Join(dir, "America", "New_York"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	z, err := LoadZone("America/New_York")
+	z, err := LoadZoneFromTZData("Test/ShortPeriod", data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,36 +117,6 @@ func TestZoneResolutionFooterOffsets(t *testing.T) {
 	}
 }
 
-// Isolate ZONEINFO because both loaders capture their source at first use.
-func runZoneSnapshotProcess(t *testing.T) bool {
-	t.Helper()
-	if os.Getenv("GOTIME_SNAPSHOT_TEST") == t.Name() {
-		return false
-	}
-	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
-	cmd.Env = append(os.Environ(), "GOTIME_SNAPSHOT_TEST="+t.Name(), "ZONEINFO="+t.TempDir())
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("subprocess: %v\n%s", err, output)
-	}
-	return true
-}
-
-func loadSnapshotZone(t *testing.T, name string, data []byte) Zone {
-	t.Helper()
-	path := filepath.Join(os.Getenv("ZONEINFO"), name)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	z, err := LoadZone(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return z
-}
-
 func snapshotTZif(transitions []int64, indexes []byte, offsets []int32, footer string) []byte {
 	var data []byte
 	for _, width := range []int{4, 8} {
@@ -288,13 +173,14 @@ func assertSnapshotResolution(t *testing.T, z Zone, civil time.Time, want []time
 }
 
 func TestZoneResolutionSnapshotBoundaries(t *testing.T) {
-	if runZoneSnapshotProcess(t) {
-		return
-	}
+	t.Parallel()
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	at := func(minutes int) time.Time { return base.Add(time.Duration(minutes) * time.Minute) }
 	data := snapshotTZif([]int64{at(2).Unix(), at(8).Unix(), at(12).Unix(), at(18).Unix()}, []byte{1, 0, 2, 0}, []int32{0, -600, -1200}, "")
-	z := loadSnapshotZone(t, "America/New_York", data)
+	z, err := LoadZoneFromTZData("America/New_York", data)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name  string
 		civil time.Time
@@ -310,8 +196,7 @@ func TestZoneResolutionSnapshotBoundaries(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { assertSnapshotResolution(t, z, tc.civil, tc.want) })
 	}
-	// Removing the host file never alters the cached named snapshot; distinct
-	// rule snapshots are isolated through LoadZoneFromTZData.
+	// Distinct snapshots can use the same identifier without affecting each other.
 	fresh, err := LoadZoneFromTZData("America/New_York", snapshotTZif(nil, nil, []int32{3600}, ""))
 	if err != nil {
 		t.Fatal(err)
@@ -320,10 +205,6 @@ func TestZoneResolutionSnapshotBoundaries(t *testing.T) {
 		t.Fatal("same name with different rules must not compare equal")
 	}
 	assertSnapshotResolution(t, fresh, at(-5), []time.Time{at(-65)})
-	assertSnapshotResolution(t, z, at(-5), []time.Time{at(-5), at(5), at(15)})
-	if err := os.Remove(filepath.Join(os.Getenv("ZONEINFO"), "America", "New_York")); err != nil {
-		t.Fatal(err)
-	}
 	assertSnapshotResolution(t, z, at(-5), []time.Time{at(-5), at(5), at(15)})
 
 	for _, tc := range []struct {
@@ -369,13 +250,13 @@ func TestLoadZoneFromTZDataKeepsDocumentRules(t *testing.T) {
 	if err != nil || projected.Time() != local.Time() || projected.Date() != local.Date() {
 		t.Fatalf("forward projection: %v, %v", projected, err)
 	}
-	host, err := LoadZone("America/New_York")
+	named, err := LoadZone("America/New_York")
 	if err != nil {
 		t.Fatal(err)
 	}
-	hostDT, err := local.Resolve(host).Only()
-	if err != nil || hostDT.Instant().Std().Equal(want) {
-		t.Fatalf("document rules polluted named lookup: %v, %v", hostDT, err)
+	namedDT, err := local.Resolve(named).Only()
+	if err != nil || !namedDT.Instant().Std().Equal(time.Date(2026, 10, 14, 13, 0, 0, 0, time.UTC)) {
+		t.Fatalf("document rules polluted named lookup: %v, %v", namedDT, err)
 	}
 }
 
@@ -395,11 +276,11 @@ func TestDocumentZoneIdentityAndEncoding(t *testing.T) {
 	if z.Equal(other) || !z.Equal(same) || z.Equal(load("Other", -21600)) {
 		t.Error("Zone.Equal must compare name and exact rule source identity")
 	}
-	host, err := LoadZone("America/New_York")
+	named, err := LoadZone("America/New_York")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if z.Equal(host) || host.Equal(z) {
+	if z.Equal(named) || named.Equal(z) {
 		t.Error("custom rules equal named rules")
 	}
 	dt, err := InstantFromStd(time.Date(2026, 10, 14, 15, 0, 0, 0, time.UTC)).In(z)
@@ -452,19 +333,8 @@ func TestLoadZoneFromTZDataRejectsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestDocumentZoneTransitionResolution(t *testing.T) {
+func TestDocumentZoneFutureRule(t *testing.T) {
 	t.Parallel()
-	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	at := func(minutes int) time.Time { return base.Add(time.Duration(minutes) * time.Minute) }
-	z, err := LoadZoneFromTZData("Document/Zone", snapshotTZif(
-		[]int64{at(2).Unix(), at(8).Unix(), at(12).Unix(), at(18).Unix()},
-		[]byte{1, 0, 2, 0}, []int32{0, -600, -1200}, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertSnapshotResolution(t, z, at(-5), []time.Time{at(-5), at(5), at(15)})
-	assertSnapshotResolution(t, z, at(4), nil)
-	assertSnapshotResolution(t, z, at(8), []time.Time{at(8)})
 	future, err := LoadZoneFromTZData("Document/Future", snapshotTZif(nil, nil, []int32{-18000}, "EST5EDT,M3.2.0,M11.1.0"))
 	if err != nil {
 		t.Fatal(err)

@@ -164,6 +164,25 @@ func matchesLocalePrefix(locale, prefix string) bool {
 	return locale[len(prefix)] == '-' && len(locale) > len(prefix)+1
 }
 
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
 // lowerInto lowers s into stack buffer buf when it fits, avoiding heap allocation
 // on short inputs when the lowered string does not escape.
 func lowerInto(s string, buf *[128]byte) string {

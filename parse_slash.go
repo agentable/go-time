@@ -19,12 +19,8 @@ func scanSlashDate(s string) (a, b, year int, ok bool) {
 	return a, b, year, true
 }
 
-// parseSlashDate resolves "a/b/year" using cfg.dateOrder:
-//
-//   - DateOrderMonthFirst interprets as MM/DD/YYYY.
-//   - DateOrderDayFirst interprets as DD/MM/YYYY.
-//   - DateOrderStrict tries both; if exactly one is a valid calendar date, or
-//     both identify the same date, it resolves; otherwise it returns StatusAmbiguous.
+// parseSlashDate applies an explicit order or counts distinct valid dates.
+// In strict mode zero is invalid, one resolves and two are ambiguous.
 func parseSlashDate(input string, a, b, year int, cfg *config) ParseResult {
 	switch cfg.dateOrder {
 	case DateOrderStrict:

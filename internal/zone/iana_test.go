@@ -2,7 +2,6 @@ package zone
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"slices"
 	"testing"
@@ -13,7 +12,7 @@ func mustLoadRules(t *testing.T, name string) *Rules {
 	t.Helper()
 	loc, err := Load(name)
 	if err != nil {
-		t.Fatalf("LoadLocation(%q): %v", name, err)
+		t.Fatalf("Load(%q): %v", name, err)
 	}
 	return loc
 }
@@ -270,10 +269,7 @@ func TestProjectLocalTime_BundledPOSIXFooterAndEdgeCorpus(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			rules, err := loadBundledRules(tt.zone)
-			if err != nil {
-				t.Fatalf("loadBundledRules(%q): %v", tt.zone, err)
-			}
+			rules := mustLoadRules(t, tt.zone)
 			_, transition := tt.seed.In(rules.Location()).ZoneBounds()
 			if transition.IsZero() || !transition.After(tt.seed) {
 				t.Fatalf("zone=%s seed=%s: ZoneBounds end=%s, want transition after seed", tt.zone, tt.seed, transition)
@@ -315,11 +311,7 @@ func TestProjectLocalTime_BundledPOSIXFooterAndEdgeCorpus(t *testing.T) {
 }
 
 func timeZoneRuntime() string {
-	return fmt.Sprintf(
-		"%s; ZONEINFO=%q; TZif snapshot loader",
-		runtime.Version(),
-		os.Getenv("ZONEINFO"),
-	)
+	return fmt.Sprintf("%s, bundled tzdb %s", runtime.Version(), CatalogVersion)
 }
 
 func TestResolveLocation_ExactCaseInsensitiveAndWindows(t *testing.T) {
@@ -410,10 +402,6 @@ func TestResolveLocation_InvalidAndAlias(t *testing.T) {
 
 	if canonical, loc, ok := ResolveLocation("not/a-zone"); ok || canonical != "" || loc != nil {
 		t.Fatalf("ResolveLocation(not/a-zone) = (%q, %v, %v), want empty result", canonical, loc, ok)
-	}
-
-	if _, err := time.LoadLocation("Etc/UTC"); err != nil {
-		t.Skipf("Etc/UTC not available in zoneinfo: %v", err)
 	}
 
 	canonical, loc, ok := ResolveLocation("Etc/UTC")

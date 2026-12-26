@@ -33,7 +33,6 @@ type config struct {
 	reference    gotime.Instant
 	referenceSet bool
 	dateOrder    gotime.DateOrder
-	dateOrderSet bool
 }
 
 // WithZone sets the timezone used to interpret relative calendar references and
@@ -49,8 +48,8 @@ func WithReference(ref gotime.Instant) Option {
 	return Option{kind: optionReference, reference: ref}
 }
 
-// WithDateOrder overrides the slash-date ordering inferred from the locale
-// (e.g. MM/DD/YYYY for en-US, DD/MM/YYYY for en-GB and en-AU).
+// WithDateOrder sets the order of month and day in slash dates.
+// The default is [gotime.DateOrderStrict] for every locale.
 func WithDateOrder(order gotime.DateOrder) Option {
 	return Option{kind: optionDateOrder, dateOrder: order}
 }
@@ -68,7 +67,6 @@ func applyOptions(opts []Option) config {
 			cfg.referenceSet = true
 		case optionDateOrder:
 			cfg.dateOrder = o.dateOrder
-			cfg.dateOrderSet = true
 		}
 	}
 	return cfg
@@ -83,27 +81,15 @@ func SupportsLocale(locale string) bool {
 	return lookupLocale(locale) != nil
 }
 
-// Parse parses formal ISO 8601 / RFC 3339 inputs first, then falls back to the
-// controlled natural-language grammar for locale.
+// Parse tries the formal parser first. The locale selects the fallback
+// natural-language grammar. To specify a slash-date order, use [WithDateOrder].
 func Parse(input, locale string, opts ...Option) gotime.ParseResult {
 	cfg := applyOptions(opts)
-	return parseWithConfig(input, locale, &cfg)
-}
-
-func parseWithConfig(input, locale string, cfg *config) gotime.ParseResult {
-	// Formal-first: build stack-only option slice (at most 2 options).
-	var formalOptsBuf [2]gotime.Option
-	formalOpts := formalOptsBuf[:0]
+	var zoneOpt gotime.Option
 	if cfg.zoneSet {
-		formalOpts = append(formalOpts, gotime.WithZone(cfg.zone))
+		zoneOpt = gotime.WithZone(cfg.zone)
 	}
-	if cfg.dateOrderSet {
-		formalOpts = append(formalOpts, gotime.WithDateOrder(cfg.dateOrder))
-	} else if order, ok := dateOrderForLocale(locale); ok {
-		formalOpts = append(formalOpts, gotime.WithDateOrder(order))
-	}
-
-	formal := gotime.Parse(input, formalOpts...)
+	formal := gotime.Parse(input, zoneOpt, gotime.WithDateOrder(cfg.dateOrder))
 	if formal.Status() != gotime.StatusInvalid {
 		return formal
 	}
@@ -149,7 +135,7 @@ func parseWithConfig(input, locale string, cfg *config) gotime.ParseResult {
 			Err:     gotime.ErrInvalidZone,
 		})
 	}
-	return resultFromGrammar(input, &res, cfg)
+	return resultFromGrammar(input, &res, &cfg)
 }
 
 func resultFromGrammar(input string, r *result, cfg *config) gotime.ParseResult {
@@ -329,7 +315,9 @@ func ParseDateTime(input, locale string, zone gotime.Zone, ref gotime.Instant) (
 }
 
 // ParseDate parses a formal or natural calendar date expression in locale using
-// an explicit zone and reference instant.
+// an explicit zone and reference instant. A slash date with two distinct
+// interpretations returns [gotime.ErrAmbiguousDate]. Use [Parse] with
+// [WithDateOrder] when the source specifies an order.
 func ParseDate(input, locale string, zone gotime.Zone, ref gotime.Instant) (gotime.Date, error) {
 	r := Parse(input, locale, WithZone(zone), WithReference(ref))
 	if err := typedResultError(&r, gotime.KindDate); err != nil {
@@ -420,70 +408,4 @@ func typedResultError(r *gotime.ParseResult, want gotime.Kind) error {
 			Err:     gotime.ErrInvalidFormat,
 		}
 	}
-}
-
-// dateOrderForLocale returns the documented slash-date order for en-US, en-GB,
-// and en-AU (with optional Latn script and -u- Unicode extensions).
-func dateOrderForLocale(locale string) (gotime.DateOrder, bool) {
-	if locale == "" {
-		return gotime.DateOrderStrict, false
-	}
-	sub, rest := nextSubtag(locale)
-	if !asciiEqualFold(sub, "en") || rest == "" {
-		return gotime.DateOrderStrict, false
-	}
-	sub, rest = nextSubtag(rest)
-	if len(sub) == 4 {
-		if !asciiEqualFold(sub, "latn") || rest == "" {
-			return gotime.DateOrderStrict, false
-		}
-		sub, rest = nextSubtag(rest)
-	}
-	if len(sub) != 2 {
-		return gotime.DateOrderStrict, false
-	}
-	var order gotime.DateOrder
-	switch {
-	case asciiEqualFold(sub, "us"):
-		order = gotime.DateOrderMonthFirst
-	case asciiEqualFold(sub, "gb"), asciiEqualFold(sub, "au"):
-		order = gotime.DateOrderDayFirst
-	default:
-		return gotime.DateOrderStrict, false
-	}
-	// Reject variants and non-'u' extensions; allow -u-... Unicode extensions.
-	if rest != "" {
-		sub, rest = nextSubtag(rest)
-		if len(sub) == 1 && (sub[0] == 'u' || sub[0] == 'U') && rest != "" {
-			return order, true
-		}
-		return gotime.DateOrderStrict, false
-	}
-	return order, true
-}
-
-func nextSubtag(s string) (sub, rest string) {
-	if i := strings.IndexByte(s, '-'); i >= 0 {
-		return s[:i], s[i+1:]
-	}
-	return s, ""
-}
-
-func asciiEqualFold(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range len(a) {
-		ca, cb := a[i], b[i]
-		if ca >= 'A' && ca <= 'Z' {
-			ca += 'a' - 'A'
-		}
-		if cb >= 'A' && cb <= 'Z' {
-			cb += 'a' - 'A'
-		}
-		if ca != cb {
-			return false
-		}
-	}
-	return true
 }

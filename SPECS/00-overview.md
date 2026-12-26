@@ -32,7 +32,7 @@ owns interaction, display, storage, and scheduling.
 | Public value, error, and codec semantics | Root package (`gotime`) | Uses the Go standard library and `internal/zone` |
 | Formal input parsing | Root `scan.go`, `parse*.go` | Drives both diagnostic `Parse` and direct typed parsers |
 | Optional natural-language parsing | `natural/` | Layers multi-locale grammars on top of `gotime.Parse` and `LocalDateTime.Resolve` |
-| Rule snapshots and resolution | `internal/zone/` | Reads bundled or caller-supplied TZif without ambient zone configuration |
+| Rule snapshots and resolution | `internal/zone/` | Resolves explicit zone names using the bundled rules. Accepts isolated caller-supplied TZif data. See [zone sources](50-timezone.md#zone-identity-and-sources). |
 | Data generation | `internal/zone/gen/` | Verifies locked inputs in `sources.json` and produces deterministic catalogs |
 
 Formal and natural local date-times share the same civil-time resolver. The

@@ -98,7 +98,7 @@ func TestParse_AllSupportedLocales(t *testing.T) {
 	}
 }
 
-func TestParse_FormalFirstAndSlashDateLocaleInference(t *testing.T) {
+func TestParse_FormalFirst(t *testing.T) {
 	t.Parallel()
 
 	// Formal RFC 3339 wins regardless of locale.
@@ -106,28 +106,66 @@ func TestParse_FormalFirstAndSlashDateLocaleInference(t *testing.T) {
 	if r.Status() != gotime.StatusResolved || r.Kind() != gotime.KindInstant {
 		t.Fatalf("formal RFC3339 = %v/%v, want resolved/instant", r.Status(), r.Kind())
 	}
+}
 
-	// Slash dates follow en-US vs en-GB/en-AU, and remain ambiguous for bare "en".
-	rUS := natural.Parse("04/05/2026", "en-US")
-	if d, ok := rUS.Date(); !ok || d.String() != "2026-04-05" {
-		t.Fatalf("en-US slash date = %v, %v; want 2026-04-05", d, ok)
+func TestParse_SlashDatesIgnoreLocale(t *testing.T) {
+	t.Parallel()
+	const input = "04/05/2026"
+	for _, locale := range []string{"en", "en-US", "en-GB", "en-AU", "en-Latn-US-u-ca-gregory", "zh-Hans"} {
+		t.Run(locale, func(t *testing.T) {
+			t.Parallel()
+			r := natural.Parse(input, locale)
+			candidates := r.Candidates()
+			if _, ok := r.Date(); ok || r.Status() != gotime.StatusAmbiguous || r.Err() != nil || len(candidates) != 2 {
+				t.Fatalf("Parse(%q) = %v, %v, want two candidates", input, r.Status(), r.Err())
+			}
+			for i, want := range []string{"2026-04-05", "2026-05-04"} {
+				date, ok := candidates[i].Date()
+				warnings := candidates[i].Warnings()
+				if !ok || date.String() != want || len(warnings) != 1 || warnings[0].Code != gotime.WarnInferredCalendar {
+					t.Errorf("candidate %d = %v, %v, want %s with calendar warning", i, date, warnings, want)
+				}
+			}
+			if _, err := natural.ParseDate(input, locale, gotime.UTC(), fixedNow); !errors.Is(err, gotime.ErrAmbiguousDate) {
+				t.Errorf("ParseDate(%q) error = %v, want ErrAmbiguousDate", input, err)
+			}
+			if _, err := natural.ParseDuration(input, locale); !errors.Is(err, gotime.ErrAmbiguousDate) {
+				t.Errorf("ParseDuration(%q) error = %v, want ErrAmbiguousDate", input, err)
+			}
+			for s, want := range map[string]string{
+				"13/02/2026": "2026-02-13",
+				"02/13/2026": "2026-02-13",
+				"05/05/2026": "2026-05-05",
+			} {
+				d, err := natural.ParseDate(s, locale, gotime.UTC(), fixedNow)
+				if err != nil || d.String() != want {
+					t.Errorf("ParseDate(%q) = %v, %v, want %s", s, d, err, want)
+				}
+			}
+			if r := natural.Parse("31/02/2026", locale); !errors.Is(r.Err(), gotime.ErrInvalidDate) {
+				t.Errorf("invalid date error = %v, want ErrInvalidDate", r.Err())
+			}
+		})
 	}
-	rGB := natural.Parse("04/05/2026", "en-GB")
-	if d, ok := rGB.Date(); !ok || d.String() != "2026-05-04" {
-		t.Fatalf("en-GB slash date = %v, %v; want 2026-05-04", d, ok)
+}
+
+func TestParse_ExplicitSlashDateOrder(t *testing.T) {
+	t.Parallel()
+	const input = "04/05/2026"
+	monthFirst := natural.WithDateOrder(gotime.DateOrderMonthFirst)
+	dayFirst := natural.WithDateOrder(gotime.DateOrderDayFirst)
+	strict := natural.WithDateOrder(gotime.DateOrderStrict)
+	if d, ok := natural.Parse(input, "en-GB", monthFirst).Date(); !ok || d.String() != "2026-04-05" {
+		t.Errorf("month first = %v, %v, want 2026-04-05", d, ok)
 	}
-	rAU := natural.Parse("04/05/2026", "en-AU")
-	if d, ok := rAU.Date(); !ok || d.String() != "2026-05-04" {
-		t.Fatalf("en-AU slash date = %v, %v; want 2026-05-04", d, ok)
+	if d, ok := natural.Parse(input, "en-US", dayFirst).Date(); !ok || d.String() != "2026-05-04" {
+		t.Errorf("day first = %v, %v, want 2026-05-04", d, ok)
 	}
-	rAmbig := natural.Parse("04/05/2026", "en")
-	if rAmbig.Status() != gotime.StatusAmbiguous || len(rAmbig.Candidates()) != 2 {
-		t.Fatalf("bare en slash date = %v (%d candidates), want ambiguous (2)", rAmbig.Status(), len(rAmbig.Candidates()))
+	if r := natural.Parse(input, "en-US", monthFirst, strict); r.Status() != gotime.StatusAmbiguous {
+		t.Errorf("strict after month first = %v, want ambiguous", r.Status())
 	}
-	// Explicit WithDateOrder overrides locale inference.
-	rOverride := natural.Parse("04/05/2026", "en-US", natural.WithDateOrder(gotime.DateOrderDayFirst))
-	if d, ok := rOverride.Date(); !ok || d.String() != "2026-05-04" {
-		t.Fatalf("WithDateOrder override = %v, %v; want 2026-05-04", d, ok)
+	if r := natural.Parse("13/02/2026", "en-US", monthFirst); !errors.Is(r.Err(), gotime.ErrInvalidDate) {
+		t.Errorf("month 13 error = %v, want ErrInvalidDate", r.Err())
 	}
 }
 

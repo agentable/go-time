@@ -1,6 +1,7 @@
 package gotime
 
 import (
+	"math"
 	"strconv"
 	"time"
 )
@@ -56,11 +57,22 @@ func (d Duration) IsZero() bool { return d == 0 }
 // IsNegative reports whether d is negative.
 func (d Duration) IsNegative() bool { return d < 0 }
 
-// Abs returns the absolute value of d.
-// Like time.Duration.Abs, it saturates MinInt64 to MaxInt64, which is one
-// nanosecond less than the mathematical absolute value.
-func (d Duration) Abs() Duration {
-	return Duration(time.Duration(d).Abs())
+// Abs returns the exact magnitude of d. It returns zero and [ErrOverflow]
+// for math.MinInt64 nanoseconds, whose magnitude cannot fit in a Duration.
+// Use d.Std().Abs() when saturation to math.MaxInt64 is acceptable.
+func (d Duration) Abs() (Duration, error) {
+	if d == math.MinInt64 {
+		return 0, newTimeError(
+			ErrOverflow,
+			"duration magnitude exceeds the signed nanosecond range",
+			d.String(),
+			"keep the signed duration or use a wider representation for its magnitude",
+		)
+	}
+	if d < 0 {
+		return -d, nil
+	}
+	return d, nil
 }
 
 // String returns the canonical ISO 8601 duration string, e.g. "PT1H30M",

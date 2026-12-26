@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	gotime "github.com/agentable/go-time"
 )
 
 type testCtx struct {
@@ -178,11 +180,11 @@ func TestNaturalAllLocalesSevenUnitCoverage(t *testing.T) {
 
 func mustLoadLocation(t *testing.T, id string) *time.Location {
 	t.Helper()
-	loc, err := time.LoadLocation(id)
+	z, err := gotime.LoadZone(id)
 	if err != nil {
-		t.Fatalf("time.LoadLocation(%q): %v", id, err)
+		t.Fatalf("gotime.LoadZone(%q): %v", id, err)
 	}
-	return loc
+	return z.Location()
 }
 
 func equalCivil(r result, want time.Time) bool {

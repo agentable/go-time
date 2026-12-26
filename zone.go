@@ -23,9 +23,9 @@ func UTC() Zone {
 	return Zone{rules: ianazone.UTCRules}
 }
 
-// LoadZone loads a Zone using an exact IANA name from the bundled rule archive.
-// Host sources may override its rules on first load, but cannot introduce
-// additional names. Named zones are cached per process as immutable snapshots.
+// LoadZone loads an exact IANA name or link from the bundled time zone database.
+// Named zones share immutable rules within a build, independent of ZONEINFO
+// and system files. Use [LoadZoneFromTZData] to supply different rules.
 func LoadZone(id string) (Zone, error) {
 	if id == "" || id == "Local" {
 		return Zone{}, newTimeError(
@@ -189,8 +189,8 @@ func Zones() []string {
 	return slices.Clone(ianazone.Zones)
 }
 
-// ZoneCatalogVersion returns the IANA tzdb version used to generate Zones.
-// It does not describe the transition-rule data held by a Zone.
+// ZoneCatalogVersion returns the IANA tzdb version of the bundled catalog
+// and named rules. It does not describe caller-supplied TZif data.
 func ZoneCatalogVersion() string {
 	return ianazone.CatalogVersion
 }

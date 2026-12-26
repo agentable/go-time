@@ -1,17 +1,12 @@
 package zone
 
 import (
-	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -19,8 +14,9 @@ import (
 	"time"
 )
 
-func TestLoadWithoutHostData(t *testing.T) {
-	rules, err := loadSources("Asia/Tokyo", []string{t.TempDir()})
+func TestLoadBundledRules(t *testing.T) {
+	t.Parallel()
+	rules, err := Load("Asia/Tokyo")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,52 +28,8 @@ func TestLoadWithoutHostData(t *testing.T) {
 	}
 }
 
-func TestLoadSourcesZIPAndPrecedence(t *testing.T) {
-	for _, method := range []uint16{zip.Store, zip.Deflate} {
-		t.Run(fmt.Sprint(method), func(t *testing.T) {
-			dir := t.TempDir()
-			path := filepath.Join(dir, "rules.zip")
-			var buf bytes.Buffer
-			archive := zip.NewWriter(&buf)
-			entry, err := archive.CreateHeader(&zip.FileHeader{Name: "America/New_York", Method: method})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := entry.Write(fixedTZif(1234)); err != nil {
-				t.Fatal(err)
-			}
-			if err := archive.Close(); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
-				t.Fatal(err)
-			}
-			rules, err := loadSources("America/New_York", []string{filepath.Join(dir, "missing"), path})
-			if err != nil {
-				t.Fatal(err)
-			}
-			result := ProjectLocalTime(rules, 2026, 1, 1, 0, 0, 0)
-			want := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(-1234 * time.Second)
-			if result.Count != 1 || !result.At(0).Equal(want) {
-				t.Fatalf("ZIP resolution = %v, want %v", result, want)
-			}
-		})
-	}
-	// Invalid override data cannot prevent loading a valid later source.
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "Asia"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "Asia", "Tokyo"), []byte("invalid TZif"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := loadSources("Asia/Tokyo", []string{dir}); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestLoadInvalidInput(t *testing.T) {
-	for _, name := range []string{"", "Local", "../UTC", "/UTC", `\UTC`, `Test\UTC`, "C:/UTC", "Asia//Tokyo"} {
+	for _, name := range []string{"", "Local", "../UTC", "/UTC", `\UTC`, `Test\UTC`, "C:/UTC", "Asia//Tokyo", "Test/Missing"} {
 		if _, err := Load(name); err == nil {
 			t.Errorf("Load(%q) succeeded", name)
 		}
@@ -94,9 +46,6 @@ func TestLoadInvalidInput(t *testing.T) {
 	}
 	if _, err := readTZif(bytes.NewReader(make([]byte, maxTZifSize+1))); err == nil {
 		t.Fatal("accepted oversized TZif")
-	}
-	if _, err := loadSources("Test/Missing", []string{t.TempDir()}); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing source: %v", err)
 	}
 	for _, lookalike := range []string{"Asia/To\u212Ayo", "A\u017Fia/Tokyo"} {
 		if id, _, ok := ResolveLocation(lookalike); ok {
@@ -125,13 +74,16 @@ func TestBundledRulesProjection(t *testing.T) {
 			continue
 		}
 		t.Run(entry.Name, func(t *testing.T) {
-			id, _, ok := ResolveLocation(strings.ToLower(entry.Name))
+			id, resolved, ok := ResolveLocation(strings.ToLower(entry.Name))
 			if !ok || id != entry.Name {
 				t.Fatalf("folded identity = %q, %v; want %q", id, ok, entry.Name)
 			}
-			rules, err := loadBundledRules(entry.Name)
+			rules, err := Load(entry.Name)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if rules != resolved {
+				t.Fatal("exact and case-insensitive lookup returned distinct snapshots")
 			}
 			for _, year := range []int{1, 1890, 1970, 2026, 2050, 9998} {
 				for _, month := range []time.Month{time.January, time.July, time.December} {
@@ -179,17 +131,6 @@ func TestCheckedInProvenanceAndCatalog(t *testing.T) {
 		if _, err := Load(id); err != nil {
 			t.Errorf("catalog zone %q failed to load: %v", id, err)
 		}
-	}
-	r1, err := loadSources("Asia/Tokyo", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	r2, err := loadSources("Asia/Tokyo", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r1 != r2 {
-		t.Error("warm bundled fallback load returned distinct *Rules pointers, want cached immutable snapshot")
 	}
 }
 
@@ -291,9 +232,17 @@ func TestLoadConcurrentCacheAndSingleflight(t *testing.T) {
 }
 
 func FuzzRulesProjection(f *testing.F) {
+	idx, err := bundledIndex()
+	if err != nil {
+		f.Fatal(err)
+	}
 	f.Add(fixedTZif(-1234), int64(0))
 	for _, name := range []string{"America/New_York", "Australia/Lord_Howe", "Pacific/Apia"} {
-		data, err := readBundledZone(name)
+		entry := idx.files[name]
+		if entry == nil {
+			f.Fatalf("missing bundled zone %q", name)
+		}
+		data, err := entry.read()
 		if err != nil {
 			f.Fatal(err)
 		}
@@ -317,18 +266,6 @@ func BenchmarkNamedLoad(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := Load("America/New_York"); err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-func BenchmarkBundledLoad(b *testing.B) {
-	if _, err := loadSources("Asia/Tokyo", nil); err != nil {
-		b.Fatal(err)
-	}
-	b.ReportAllocs()
-	for b.Loop() {
-		if _, err := loadSources("Asia/Tokyo", nil); err != nil {
 			b.Fatal(err)
 		}
 	}
