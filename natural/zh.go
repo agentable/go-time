@@ -133,9 +133,6 @@ func cutZhClockHour(s string) (int, string, bool) {
 		}
 	}
 	r, size := utf8.DecodeRuneInString(s)
-	if r == '两' || r == '兩' {
-		return 0, "", false
-	}
 	if d, ok := zhDigitValue(r); ok {
 		return int(d), s[size:], true
 	}

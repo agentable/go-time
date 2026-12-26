@@ -2,9 +2,28 @@
 package zone
 
 import (
+	"fmt"
 	"math"
 	"time"
 )
+
+// OccurrenceLabel distinguishes repeated local times even when their
+// abbreviations match and their offsets differ by less than a minute.
+func OccurrenceLabel(t time.Time) string {
+	name, offset := t.Zone()
+	if offset%60 == 0 {
+		return t.Format("MST (-07:00)")
+	}
+	sign, seconds := '+', int64(offset)
+	if seconds < 0 {
+		sign, seconds = '-', -seconds
+	}
+	label := fmt.Sprintf("%c%02d:%02d:%02d", sign, seconds/3600, seconds/60%60, seconds%60)
+	if name == "" {
+		return label
+	}
+	return name + " (" + label + ")"
+}
 
 // DSTStatus describes the DST classification of a projected local time.
 type DSTStatus int

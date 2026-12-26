@@ -69,6 +69,30 @@ func TestTimeError_ErrorNeverLeaksUntrustedInput(t *testing.T) {
 	}
 }
 
+func TestInvalidDateInputIsolation(t *testing.T) {
+	t.Parallel()
+	const input = "2026-02-30"
+	var date Date
+	_, parseErr := ParseDate(input)
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"ParseDate", parseErr},
+		{"Date.UnmarshalText", date.UnmarshalText([]byte(input))},
+	} {
+		detail, ok := errors.AsType[*TimeError](tc.err)
+		if !ok || !errors.Is(tc.err, ErrInvalidDate) || detail.Input != input {
+			t.Fatalf("%s returned %#v, want ErrInvalidDate with original input", tc.name, tc.err)
+		}
+		for _, text := range []string{detail.Message, detail.Hint, tc.err.Error()} {
+			if text == "" || strings.Contains(text, input) {
+				t.Errorf("%s diagnostic = %q, want a description without the input", tc.name, text)
+			}
+		}
+	}
+}
+
 func TestTimeError_ErrorEdges(t *testing.T) {
 	t.Parallel()
 

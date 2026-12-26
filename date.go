@@ -310,7 +310,7 @@ func validateDateComponents(year, month, day int) string {
 		return fmt.Sprintf("invalid day %d: must be 1-31", day)
 	}
 	if day > daysInMonth(int64(year), time.Month(month)) {
-		return fmt.Sprintf("date %04d-%02d-%02d does not exist", year, month, day)
+		return "day does not exist in the selected month"
 	}
 	return ""
 }

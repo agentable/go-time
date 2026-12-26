@@ -99,9 +99,15 @@ func (dt DateTime) Compare(other DateTime) int { return dt.instant.Compare(other
 // IsZero reports whether dt is the zero value.
 func (dt DateTime) IsZero() bool { return dt.instant.IsZero() && dt.zone.IsZero() }
 
-// String returns the RFC3339Nano string with zone offset.
+// String uses the local offset when RFC3339Nano can represent it exactly.
+// Offsets with fractional minutes or outside ±23:59 fall back to UTC.
 func (dt DateTime) String() string {
-	return dt.Std().Format(time.RFC3339Nano)
+	const maxOffsetSeconds = 23*3600 + 59*60
+	t := dt.Std()
+	if _, offset := t.Zone(); offset%60 != 0 || offset < -maxOffsetSeconds || offset > maxOffsetSeconds {
+		return dt.instant.String()
+	}
+	return t.Format(time.RFC3339Nano)
 }
 
 // MarshalJSONTo encodes dt as {"instant":"<RFC3339Nano UTC>","zone":"<IANA id>"}.

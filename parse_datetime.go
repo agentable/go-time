@@ -1,9 +1,6 @@
 package gotime
 
-import (
-	"fmt"
-	"time"
-)
+import "time"
 
 func isDateTimeSep(b byte) bool {
 	return b == 'T' || b == 't' || b == ' '
@@ -21,7 +18,7 @@ func tryParseDateTime(input string, cfg *config) (ParseResult, bool) {
 	return offsetDateTimeResult(input, year, mon, day, hour, min, sec, ns, truncated, offsetPart, true)
 }
 
-func offsetDateTimeResult(input string, year, mon, day, hour, min, sec, ns int, truncated bool, offsetPart string, preserveStdErr bool) (ParseResult, bool) {
+func offsetDateTimeResult(input string, year, mon, day, hour, min, sec, ns int, truncated bool, offsetPart string, extended bool) (ParseResult, bool) {
 	offsetSec, rangeOK, shapeOK := scanOffsetSeconds(offsetPart, false)
 	if !shapeOK {
 		return ParseResult{}, false
@@ -33,9 +30,15 @@ func offsetDateTimeResult(input string, year, mon, day, hour, min, sec, ns int, 
 		timeMsg = validateTimeComponents(hour, min, sec, ns)
 	}
 	if dateMsg != "" || timeMsg != "" {
-		if preserveStdErr {
-			// Cold error path: preserve *time.ParseError cause for extended RFC3339 inputs.
-			_, stdErr := time.Parse(time.RFC3339Nano, fmt.Sprintf("%04d-%02d-%02dT%02d:%02d:%02dZ", year, mon, day, hour, min, sec))
+		if extended {
+			// Only attach a stdlib error when the timestamp uses RFC 3339 syntax.
+			var stdErr error
+			if rangeOK && input[10] == 'T' && (offsetPart == "Z" || len(offsetPart) == 6) {
+				clock := input[11 : len(input)-len(offsetPart)]
+				if _, _, _, _, _, ok := scanWireClock(clock); ok {
+					_, stdErr = time.Parse(time.RFC3339Nano, input)
+				}
+			}
 			if dateMsg != "" {
 				return ParseResult{
 					input:  input,

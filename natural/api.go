@@ -7,6 +7,7 @@ import (
 	"time"
 
 	gotime "github.com/agentable/go-time"
+	"github.com/agentable/go-time/internal/zone"
 )
 
 type optionKind uint8
@@ -228,7 +229,7 @@ func resultFromGrammar(input string, r *result, cfg *config) gotime.ParseResult 
 			for _, dt := range dts {
 				dupWarn := gotime.Warning{
 					Code:    gotime.WarnDuplicateTime,
-					Message: dt.Std().Format("MST (-07:00)"),
+					Message: zone.OccurrenceLabel(dt.Std()),
 					Hint:    "Choose this candidate when its offset matches the intended occurrence.",
 				}
 				c, _ := gotime.NewCandidate(dt, assumed, dupWarn)

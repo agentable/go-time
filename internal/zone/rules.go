@@ -1,6 +1,7 @@
 package zone
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -116,6 +117,10 @@ func parseTZifMetadata(data []byte) (offsets []int, safeFastPathEnd int64, err e
 		return nil, 0, err
 	}
 	if version != 0 {
+		// The 64-bit block must repeat the TZif signature and version.
+		if !bytes.HasPrefix(rest, data[:5]) {
+			return nil, 0, errInvalidTZif
+		}
 		block, rest, lastTx, hasTx, err = tzifBlock(rest, 8)
 		if err != nil {
 			return nil, 0, err

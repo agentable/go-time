@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -30,6 +31,37 @@ func TestDateTimeConstructionAndWireDomains(t *testing.T) {
 		}
 		if _, err := json.Marshal(dt); !errors.Is(err, ErrOverflow) {
 			t.Errorf("%s: %v", dt, err)
+		}
+	}
+}
+
+func TestDateTimeStringOffsetBounds(t *testing.T) {
+	t.Parallel()
+	instant := UnixNano(0)
+	for _, tc := range []struct {
+		offset int32
+		want   string
+	}{
+		{-86400, "1970-01-01T00:00:00Z"},
+		{-86340, "1969-12-31T00:01:00-23:59"},
+		{30, "1970-01-01T00:00:00Z"},
+		{86340, "1970-01-01T23:59:00+23:59"},
+		{86400, "1970-01-01T00:00:00Z"},
+	} {
+		z, err := LoadZoneFromTZData("Test/Offset", snapshotTZif(nil, nil, []int32{tc.offset}, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dt, err := instant.In(z)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := dt.String()
+		if text != tc.want {
+			t.Errorf("offset %d: String() = %q, want %q", tc.offset, text, tc.want)
+		}
+		if got, err := ParseInstant(text); err != nil || !got.Equal(instant) {
+			t.Errorf("ParseInstant(%q) = %v, %v, want %v", text, got, err, instant)
 		}
 	}
 }
@@ -301,6 +333,40 @@ func TestDocumentZoneIdentityAndEncoding(t *testing.T) {
 	}
 	if !utc.Instant().Equal(dt.Instant()) {
 		t.Fatal("explicit UTC conversion changed instant")
+	}
+}
+
+func TestLoadZoneFromTZDataHeaders(t *testing.T) {
+	t.Parallel()
+	const second = 44 + 6 + 4 // header, one local-time type, and "TST\x00"
+	v2 := snapshotTZif(nil, nil, []int32{3600}, "")
+	v1 := slices.Clone(v2[:second])
+	v1[4] = 0
+	v3 := slices.Clone(v2)
+	v3[4], v3[second+4] = '3', '3'
+	for _, data := range [][]byte{v1, v2, v3} {
+		if _, err := LoadZoneFromTZData("Test/Valid", data); err != nil {
+			t.Errorf("valid TZif version %q: %v", data[4], err)
+		}
+	}
+
+	badMagic := slices.Clone(v2)
+	badMagic[second] = 'X'
+	mismatch := slices.Clone(v2)
+	mismatch[second+4] = '3'
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"signature", badMagic},
+		{"version", mismatch},
+		{"missing", v2[:second]},
+		{"truncated", v2[:second+43]},
+	} {
+		z, err := LoadZoneFromTZData("Test/"+tc.name, tc.data)
+		if !z.IsZero() || !errors.Is(err, ErrInvalidZone) {
+			t.Errorf("%s: got %v, %v, want zero zone and ErrInvalidZone", tc.name, z, err)
+		}
 	}
 }
 

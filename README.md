@@ -143,6 +143,10 @@ if err != nil {
 fmt.Println(date) // 2026-03-08
 ```
 
+For a time of day, `natural.ParseDateTime("明天下午两点半", "zh-Hans", zone, start)`
+resolves to 2:30 pm on March 8. The same phrase without `下午` requests
+2:30 am, a skipped time in New York that day, and returns `ErrNonexistentTime`.
+
 Slash dates follow the same rules in every locale. Even with `"en-US"`,
 `natural.ParseDate` reports `ErrAmbiguousDate` for `04/05/2026`. When a
 source mixes relative dates with known month-first dates, use
@@ -166,6 +170,10 @@ the text and locale. See [supported inputs and locales](SPECS/20-parsing.md).
 Use `Std()` on `Instant`, `DateTime`, or `Duration` to format with Go's
 `time` package. `Interval.StdRange()` returns both endpoints.
 [Standard-library conversions](SPECS/30-formatting.md)
+
+`DateTime.String()` keeps whole-minute offsets from `-23:59` through `+23:59`.
+For larger offsets or offsets that include seconds, it uses UTC to preserve
+the instant. Use `dt.Std()` for local display.
 
 Scalar values encode as text. Use `encoding/json/v2` for `DateTime` objects
 with `instant` and `zone`, and `Interval` objects with `start` and `end`.

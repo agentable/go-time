@@ -98,7 +98,9 @@ value types with all fields unexported:
 - **DST resolution**: Local datetimes with `WithZone` use `LocalDateTime.Resolve`.
   Gaps return `StatusInvalid` (`ErrNonexistentTime`); folds return
   `StatusAmbiguous` (`ErrDuplicateTime` in typed parsers) with chronological
-  `DateTime` candidates carrying `WarnDuplicateTime`.
+  `DateTime` candidates carrying `WarnDuplicateTime`. The warning includes
+  offset seconds when needed to distinguish occurrences. For these offsets,
+  `DateTime.String()` uses UTC because RFC 3339 offsets have minute precision.
 - **Intervals**: Endpoints must resolve to `Instant` or `DateTime` (never bare
   dates or natural text). Both endpoints are validated before ambiguity; the
   first error in input order wins and carries the complete interval as `Input`.
@@ -147,3 +149,5 @@ Options (`natural.Option` value struct): `WithZone`, `WithReference`, `WithDateO
   `कल`/`परसों` return `StatusAmbiguous` (`±1`/`±2` days). Chinese month-only
   phrases (`下个月`/`上个月`) return `ErrInvalidDate`; `本月底` resolves to month-end.
   Chinese numerals validate canonical decimal compositions through thousands.
+  The hour in a clock expression also accepts `两点` in `zh-Hans` and
+  `兩點` in `zh-Hant`. Both follow the usual time-of-day and zone rules.

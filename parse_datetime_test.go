@@ -266,6 +266,44 @@ func TestParse_DateTime_DuplicateTime_NonHourDSTTransition(t *testing.T) {
 	}
 }
 
+func TestParseDuplicateTimeWithOffsetSeconds(t *testing.T) {
+	t.Parallel()
+	// Two rollbacks with the same abbreviation give 00:01:10 three occurrences.
+	data := snapshotTZif([]int64{0, 20}, []byte{1, 2}, []int32{90, 60, -30}, "")
+	z, err := LoadZoneFromTZData("Test/OffsetSeconds", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Parse("1970-01-01T00:01:10", WithZone(z))
+	candidates := r.Candidates()
+	want := []struct{ warning, timestamp string }{
+		{"TST (+00:01:30)", "1969-12-31T23:59:40Z"},
+		{"TST (+00:01)", "1970-01-01T00:01:10+00:01"},
+		{"TST (-00:00:30)", "1970-01-01T00:01:40Z"},
+	}
+	if r.Status() != StatusAmbiguous || len(candidates) != len(want) {
+		t.Fatalf("status = %v, candidates = %v", r.Status(), candidates)
+	}
+	for i, c := range candidates {
+		dt, ok := c.DateTime()
+		if !ok || dt.String() != want[i].timestamp {
+			t.Fatalf("candidate %d = %v, want %s", i, dt, want[i].timestamp)
+		}
+		if instant, err := ParseInstant(dt.String()); err != nil || !instant.Equal(dt.Instant()) {
+			t.Errorf("candidate %d round trip = %v, %v, want %v", i, instant, err, dt.Instant())
+		}
+		var label string
+		for _, w := range c.Warnings() {
+			if w.Code == WarnDuplicateTime {
+				label = w.Message
+			}
+		}
+		if label != want[i].warning {
+			t.Errorf("candidate %d warning = %q, want %q", i, label, want[i].warning)
+		}
+	}
+}
+
 func TestParse_DateTime_NonexistentLocalTime(t *testing.T) {
 	t.Parallel()
 
@@ -451,9 +489,35 @@ func TestParseDateTimeComponentErrors(t *testing.T) {
 			}
 		}
 	}
-	_, err := ParseInstant("2026-02-30T12:00:00Z")
-	if _, ok := errors.AsType[*time.ParseError](err); !ok {
-		t.Errorf("missing stdlib cause: %v", err)
+}
+
+func TestParseInstantComponentErrorCause(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		input string
+		want  error
+	}{
+		{"2026-02-30T12:00:00Z", ErrInvalidDate},
+		{"2026-02-30T13:00:00.125+09:00", ErrInvalidDate},
+		{"2026-01-01T25:00:00.5-04:00", ErrInvalidTime},
+	} {
+		_, err := ParseInstant(tc.input)
+		detail, ok := errors.AsType[*TimeError](err)
+		if !ok || !errors.Is(err, tc.want) || detail.Input != tc.input || strings.Contains(err.Error(), tc.input) {
+			t.Fatalf("ParseInstant(%q) error = %#v, want safe %v", tc.input, err, tc.want)
+		}
+		if cause, ok := errors.AsType[*time.ParseError](err); !ok || cause.Value != tc.input {
+			t.Errorf("ParseInstant(%q) cause = %#v", tc.input, cause)
+		}
+	}
+	for _, input := range []string{
+		"2026-02-30T12:00Z", "2026-02-30 12:00:00Z", "2026-02-30t12:00:00z",
+		"2026-02-30T12:00:00+0900", "2026-02-30T12:00:00,5Z", "20260230T120000Z",
+	} {
+		_, err := ParseInstant(input)
+		if cause, ok := errors.AsType[*time.ParseError](err); ok || !errors.Is(err, ErrInvalidDate) {
+			t.Errorf("ParseInstant(%q) error = %v, cause = %v, want ErrInvalidDate alone", input, err, cause)
+		}
 	}
 }
 

@@ -3,6 +3,8 @@ package gotime
 import (
 	"fmt"
 	"time"
+
+	"github.com/agentable/go-time/internal/zone"
 )
 
 func invalidResult(input string, sentinel error, message, hint string) ParseResult {
@@ -121,7 +123,7 @@ func truncatedPrecisionWarning() Warning {
 func duplicateTimeWarning(t time.Time) Warning {
 	return Warning{
 		Code:    WarnDuplicateTime,
-		Message: t.Format("MST (-07:00)"),
+		Message: zone.OccurrenceLabel(t),
 		Hint:    "Choose this candidate when its offset matches the intended occurrence.",
 	}
 }

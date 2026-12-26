@@ -36,10 +36,12 @@ type TimeError struct {
 - **Safe, descriptive `Error()`**: Returns `<sentinel>: <Message>` when
   `Message` is non-empty, `<sentinel>` when `Message` is empty, `"<nil>"` on a
   nil receiver, and `"time error"` for an unknown `Code`.
-- **Untrusted input isolation**: Package-created `*TimeError` values NEVER
-  interpolate untrusted caller input into `Message` or `Hint`. Raw caller input
-  lives exclusively in `TimeError.Input`, preventing log/ANSI/newline injection
-  through `err.Error()`.
+- **Untrusted input isolation**. Package-created `*TimeError` values keep raw
+  input out of `Message`, `Hint` and `Error()`. Treat `TimeError.Input` and
+  unwrapped causes as untrusted. For invalid date or clock components in
+  an RFC 3339 timestamp, the underlying `*time.ParseError` retains the parsed
+  text, including fractional seconds and the original offset. Extended syntax
+  gets the domain error alone.
 - **Actionable hints**: Every package-created `*TimeError` carries a non-empty
   `Hint`.
 - **Unwrap chain**: `Unwrap()` returns the sentinel and any real underlying

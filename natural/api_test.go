@@ -169,6 +169,27 @@ func TestParse_ExplicitSlashDateOrder(t *testing.T) {
 	}
 }
 
+func TestParseDateTimeChineseTwoOClock(t *testing.T) {
+	t.Parallel()
+
+	shanghai := gotime.MustLoadZone("Asia/Shanghai")
+	for _, tc := range []struct{ input, locale string }{
+		{"明天下午两点半", "zh-Hans"},
+		{"明天下午兩點半", "zh-Hant"},
+	} {
+		dt, err := natural.ParseDateTime(tc.input, tc.locale, shanghai, fixedNow)
+		if err != nil || dt.String() != "2026-03-31T14:30:00+08:00" {
+			t.Errorf("ParseDateTime(%q) = %v, %v", tc.input, dt, err)
+		}
+	}
+
+	ny := gotime.MustLoadZone("America/New_York")
+	ref := gotime.InstantFromStd(time.Date(2026, time.March, 7, 12, 0, 0, 0, ny.Location()))
+	if _, err := natural.ParseDateTime("明天两点半", "zh-Hans", ny, ref); !errors.Is(err, gotime.ErrNonexistentTime) {
+		t.Errorf("ParseDateTime in spring gap = %v, want ErrNonexistentTime", err)
+	}
+}
+
 func TestParse_NaturalDSTGapAndFold(t *testing.T) {
 	t.Parallel()
 

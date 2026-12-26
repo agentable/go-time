@@ -40,8 +40,10 @@ func ZoneCatalogVersion() string
 ## Explicit rule data
 
 `LoadZoneFromTZData(id, data)` loads an isolated, uncached snapshot from
-caller-supplied TZif bytes (bounded to 10 MiB). It never registers `id` for
-named lookup or reads host files.
+caller-supplied TZif bytes (bounded to 10 MiB). It accepts single-block v1
+data and v2 or v3 data with matching TZif signatures and version bytes in
+both headers. A missing or mismatched second header returns `ErrInvalidZone`.
+Loading the data never registers `id` for named lookup or reads host files.
 
 `id` must be nonblank valid UTF-8 with no leading/trailing whitespace or
 control characters, and cannot be `UTC`, `Local` (case-insensitive), or a
