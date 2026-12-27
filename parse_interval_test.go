@@ -336,8 +336,7 @@ func TestParseIntervalCompleteCandidates(t *testing.T) {
 		if !errors.As(err, &te) {
 			t.Fatalf("negative interval length %s: want *TimeError, got %T", input, err)
 		}
-		var nested *TimeError
-		if errors.As(te.Unwrap(), &nested) {
+		if _, ok := errors.AsType[*TimeError](te.Unwrap()); ok {
 			t.Errorf("negative interval length %s: nested *TimeError inside Err: %#v", input, te)
 		}
 		if te.Input != input {
@@ -353,8 +352,7 @@ func TestParseIntervalCompleteCandidates(t *testing.T) {
 	if built.Err().Input != "full/interval" || built.Err().Code != CodeOverflow || built.Err().Hint != inner.Hint {
 		t.Errorf("intervalBuildError lost structured details: %#v", built.Err())
 	}
-	var nested *TimeError
-	if errors.As(built.Err().Unwrap(), &nested) {
+	if _, ok := errors.AsType[*TimeError](built.Err().Unwrap()); ok {
 		t.Errorf("intervalBuildError nested *TimeError inside Err: %#v", built.Err())
 	}
 	if inner.Input != "inner-input" {

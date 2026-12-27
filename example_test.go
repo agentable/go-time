@@ -127,6 +127,48 @@ func ExampleDateTime_AddPeriod() {
 	// Jan 31 + 48h: 2026-02-02 12:00:00
 }
 
+// A one-time reminder needs a specific instant, even when the clock repeats.
+func ExampleDateTime_AddPeriod_reminder() {
+	zone := gotime.MustLoadZone("America/New_York")
+	tomorrow := func(input string) []gotime.DateTime {
+		start, err := gotime.ParseDateTime(input, zone)
+		if err != nil {
+			panic(err)
+		}
+		result, err := start.AddPeriod(gotime.Days(1))
+		if err != nil {
+			panic(err)
+		}
+		return result.Candidates()
+	}
+
+	const layout = "15:04 -07:00"
+	choices := tomorrow("2026-10-31T01:30:00")
+	for _, choice := range choices {
+		fmt.Println(choice.Std().Format(layout))
+	}
+
+	// The user picks the second occurrence. Schedule just that instant.
+	reminder := choices[1].Instant()
+	fmt.Println("Schedule", reminder)
+	reopened, err := reminder.In(zone)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("Reopened", reopened.Std().Format(layout))
+
+	if len(tomorrow("2026-03-07T02:30:00")) == 0 {
+		fmt.Println("Choose another time")
+	}
+
+	// Output:
+	// 01:30 -04:00
+	// 01:30 -05:00
+	// Schedule 2026-11-01T06:30:00Z
+	// Reopened 01:30 -05:00
+	// Choose another time
+}
+
 // Std returns the underlying time.Time. Use it to bridge a DateTime to any
 // API expecting a stdlib time.Time — for example, a formatter.
 func ExampleDateTime_Std() {

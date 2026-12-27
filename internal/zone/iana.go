@@ -4,6 +4,7 @@ package zone
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -121,10 +122,8 @@ func ProjectLocalTime(rules *Rules, year int, month time.Month, day, hour, minut
 // chronological order without sorting.
 func projectLocalTimeScan(rules *Rules, civil time.Time) LocalTimeResult {
 	loc := rules.location
-	offsets := rules.offsets
 	var result LocalTimeResult
-	for i := len(offsets) - 1; i >= 0; i-- {
-		offset := offsets[i]
+	for _, offset := range slices.Backward(rules.offsets) {
 		candidate := civil.Add(-time.Duration(offset) * time.Second).In(loc)
 		if _, actualOff := candidate.Zone(); actualOff == offset {
 			result.append(candidate)

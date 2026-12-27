@@ -9,6 +9,9 @@ rules and every unresolved alternative until the caller makes a choice.
 Run from the module root with the Go version in [go.mod](go.mod). The
 [Taskfile](Taskfile.yml) uses `GOWORK=off` to check this module in isolation.
 
+[`task help`](Taskfile.yml) lists the available tasks. `task fmt:check` checks
+formatting without rewriting Go files.
+
 | Command | Purpose |
 | --- | --- |
 | `task check` | Build, lint and verify module dependencies without running tests |
@@ -101,10 +104,11 @@ work that is independent of the defect.
 | [Moment Timezone](.references/moment-timezone/) | Named zones and offset changes |
 | [Pendulum](.references/pendulum/) | Civil time and DST boundaries |
 
-## Skills
+## Agent skills
 
-| Skill | Use when |
+| Skill | When to use |
 | --- | --- |
-| [agent-md-writing](.agents/skills/agent-md-writing/SKILL.md) | Updating this guide |
-| [readme-writing](.agents/skills/readme-writing/SKILL.md) | Updating caller-facing examples |
-| [spec-writing](.agents/skills/spec-writing/SKILL.md) | Changing contract and design documentation |
+| [code-simplifying](.agents/skills/code-simplifying/SKILL.md) | Simplify names and control flow without changing behavior. |
+| [modernizing](.agents/skills/modernizing/SKILL.md) | Use language and standard library features supported by the module's Go version. |
+| [go-best-practices](.agents/skills/go-best-practices/SKILL.md) | Check Go naming, error handling, interfaces, and tests. |
+| [code-review](.agents/skills/code-review/SKILL.md) | Review the diff for correctness, regressions, and missing tests. |

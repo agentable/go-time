@@ -46,10 +46,8 @@ tasks:
       - task: help
 
   help:
-    desc: Show this help message
+    desc: List available tasks
     cmds:
-      - echo "go-time"
-      - echo "Available targets:"
       - task --list
     silent: true
 
@@ -139,6 +137,11 @@ tasks:
     cmds:
       - echo "Formatting Go code..."
       - '{{.GOLANGCI_LINT_BINARY}} fmt ./...'
+
+  fmt:check:
+    desc: Check Go formatting without rewriting source files
+    cmds:
+      - task: fmt-check
 
   fmt-check:
     desc: Check Go source formatting without changing files

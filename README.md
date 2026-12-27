@@ -78,6 +78,11 @@ fmt.Println(elapsed.Time(), tomorrow.Time()) // 13:00:00 12:00:00
 time. Inspect `Candidates()` or choose `Earliest()` or `Latest()` for a repeated
 time. Both choices reject gaps.
 
+For a one-time reminder, show each candidate with its UTC offset. Save the
+chosen `Instant()` and zone ID so reopening the reminder preserves the choice.
+If there are no candidates, ask for another time.
+[Runnable reminder example](example_test.go)
+
 To measure a calendar change in days, apply the whole `Period` with
 `endDate, err := startDate.Add(p)`, check the error, then call
 `startDate.DaysUntil(endDate)`. The same offset can move different dates in
