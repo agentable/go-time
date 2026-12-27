@@ -101,9 +101,13 @@ value types with all fields unexported:
   `DateTime` candidates carrying `WarnDuplicateTime`. The warning includes
   offset seconds when needed to distinguish occurrences. For these offsets,
   `DateTime.String()` uses UTC because RFC 3339 offsets have minute precision.
-- **Intervals**: Endpoints must resolve to `Instant` or `DateTime` (never bare
-  dates or natural text). Both endpoints are validated before ambiguity; the
-  first error in input order wins and carries the complete interval as `Input`.
+- **Intervals** require two timestamps that resolve to `Instant` or `DateTime`,
+  or one such timestamp and a nonnegative `Duration` in either order.
+  Both parts are checked before resolving ambiguity or rejecting two durations
+  with `ErrInvalidFormat`. The first error in input order carries the complete
+  interval as `Input`. On either side, a bare slash date such as `04/05/2026`
+  returns `ErrIncompatibleTypes` even when ambiguous. A date invalid under the
+  selected order returns `ErrInvalidDate`.
   Ambiguous endpoints produce the chronological, deduplicated set of non-reversed
   `Interval` candidates (`0` valid → `ErrIntervalReversed`, `1` → `StatusResolved`,
   `2+` → `StatusAmbiguous` / `ErrDuplicateTime`).

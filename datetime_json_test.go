@@ -65,6 +65,19 @@ func TestDateTimeJSONRoundTrip(t *testing.T) {
 	}
 }
 
+func TestDateTimeJSONRoundTripPreservesSecondOccurrence(t *testing.T) {
+	t.Parallel()
+	zone := MustLoadZone("America/New_York")
+	second := mustDateTimeFromTime(t, time.Date(2026, time.November, 1, 6, 30, 0, 0, time.UTC), zone)
+	var got DateTime
+	if err := json.Unmarshal(mustJSON(t, second), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(second) || !got.Zone().Equal(zone) {
+		t.Fatalf("reopened %v in %v, want %v in %v", got, got.Zone(), second, zone)
+	}
+}
+
 func TestDateTimeMarshalJSON_ZeroZoneProjectionsUseUTC(t *testing.T) {
 	t.Parallel()
 

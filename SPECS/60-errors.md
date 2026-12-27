@@ -62,6 +62,11 @@ type TimeError struct {
   `ErrInvalidPeriod`, `ErrInvalidZone`, `ErrIntervalReversed`, `ErrOverflow`).
   `Duration` and `Period` range overflows retain both their outer category
   (`ErrInvalidDuration` / `ErrInvalidPeriod`) and `ErrOverflow`.
+- **UTC year overflow** during timestamp decoding leaves the original timestamp
+  in `TimeError.Input`, including the offset. This applies to `Instant` text
+  and JSON, either `Interval` endpoint and the `instant` field of `DateTime`.
+  Encoding an out-of-range `Instant` reports the computed UTC year, such as
+  `year=10000`.
 - **Atomicity**: Failed decodes never mutate the destination receiver.
 
 ## Panics

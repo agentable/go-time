@@ -167,8 +167,13 @@ func parseWireInstant(s string) (Instant, error) {
 		)
 	}
 	parsed := buildOffsetInstant(year, mon, day, hour, min, sec, nsec, offsetSec)
-	if err := parsed.validateWire(); err != nil {
-		return Instant{}, err
+	if !parsed.inWireYearRange() {
+		return Instant{}, newTimeError(
+			ErrOverflow,
+			"timestamp falls outside the supported UTC year range",
+			"",
+			"provide a timestamp whose UTC year is between 0000 and 9999 after applying the offset",
+		)
 	}
 	return parsed, nil
 }

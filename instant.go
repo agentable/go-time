@@ -224,7 +224,7 @@ func (i Instant) Compare(other Instant) int {
 
 // String returns the RFC3339Nano representation in UTC.
 func (i Instant) String() string {
-	if i.sec < minWireSec || i.sec > maxWireSec || i.nsec < 0 || int64(i.nsec) >= nsPerSec {
+	if !i.inWireYearRange() || i.nsec < 0 || int64(i.nsec) >= nsPerSec {
 		return i.Std().Format(time.RFC3339Nano)
 	}
 	var buf [30]byte
@@ -258,8 +258,12 @@ func (i Instant) MarshalText() ([]byte, error) {
 	return i.AppendText(make([]byte, 0, 30))
 }
 
+func (i Instant) inWireYearRange() bool {
+	return i.sec >= minWireSec && i.sec <= maxWireSec
+}
+
 func (i Instant) validateWire() error {
-	if i.sec < minWireSec || i.sec > maxWireSec {
+	if !i.inWireYearRange() {
 		return newTimeError(
 			ErrOverflow,
 			"instant year is outside the supported wire domain",

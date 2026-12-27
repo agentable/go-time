@@ -37,10 +37,17 @@ func parseDateTimeStage(input string, cfg *config) (ParseResult, bool) {
 }
 
 func parseIntervalDurationStage(input string, cfg *config) (ParseResult, bool) {
-	if strings.Contains(input, "/") {
-		if _, _, _, ok := scanSlashDate(input); !ok {
-			return parseInterval(input, cfg)
+	if sep := strings.IndexByte(input, '/'); sep >= 0 {
+		if a, b, year, n := scanSlashDate(input); n > 0 {
+			if n == len(input) {
+				return parseSlashDate(input, a, b, year, cfg), true
+			}
+			// Keep a complete slash date together for endpoint validation.
+			if input[n] == '/' {
+				sep = n
+			}
 		}
+		return parseInterval(input, sep, cfg)
 	}
 	if looksLikeDurationOrPeriod(input) {
 		return parseDuration(input), true
@@ -67,7 +74,7 @@ func parseDateStage(input string, cfg *config) (ParseResult, bool) {
 	if r, ok := tryParseDate(input); ok {
 		return r, true
 	}
-	if a, b, year, ok := scanSlashDate(input); ok {
+	if a, b, year, n := scanSlashDate(input); n > 0 && n == len(input) {
 		return parseSlashDate(input, a, b, year, cfg), true
 	}
 	return ParseResult{}, false

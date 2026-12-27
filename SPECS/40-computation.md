@@ -31,7 +31,12 @@ returns the same date. Applying the month separately would overflow.
 
 `DateTime.AddPeriod` preserves wall-clock `Time()` and resolves the target
 `LocalDateTime` in the original zone, returning a `LocalResolution` whose gap
-or fold state remains explicit.
+or fold state remains explicit. Even `AddPeriod(Days(0))` resolves the clock
+time again. In New York, 01:30 on November 1, 2026 occurs at both 05:30 UTC
+and 06:30 UTC. After choosing the second occurrence, a zero calendar shift
+returns both candidates and `Only()` reports `ErrDuplicateTime`. `Add(0)` and
+a `DateTime` JSON round trip preserve the chosen instant.
+[Repeated time example](../example_test.go)
 
 `Date.DaysUntil(other)` is total and error-free, returning the signed number of
 calendar-day boundaries from `d` to `other`. Calendar queries (`Weekday`,

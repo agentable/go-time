@@ -169,6 +169,39 @@ func ExampleDateTime_AddPeriod_reminder() {
 	// Choose another time
 }
 
+// Even a zero calendar shift resolves the local time again.
+func ExampleDateTime_AddPeriod_repeatedTime() {
+	local, err := gotime.ParseLocalDateTime("2026-11-01T01:30:00")
+	if err != nil {
+		panic(err)
+	}
+	second, err := local.Resolve(gotime.MustLoadZone("America/New_York")).Latest()
+	if err != nil {
+		panic(err)
+	}
+	exact, err := second.Add(0)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println("Elapsed", exact.Instant())
+
+	result, err := second.AddPeriod(gotime.Days(0))
+	if err != nil {
+		panic(err)
+	}
+	_, err = result.Only()
+	fmt.Println("Repeated", errors.Is(err, gotime.ErrDuplicateTime))
+	for _, choice := range result.Candidates() {
+		fmt.Println("Candidate", choice.Instant())
+	}
+
+	// Output:
+	// Elapsed 2026-11-01T06:30:00Z
+	// Repeated true
+	// Candidate 2026-11-01T05:30:00Z
+	// Candidate 2026-11-01T06:30:00Z
+}
+
 // Std returns the underlying time.Time. Use it to bridge a DateTime to any
 // API expecting a stdlib time.Time — for example, a formatter.
 func ExampleDateTime_Std() {

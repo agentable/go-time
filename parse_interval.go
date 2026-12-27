@@ -4,34 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 )
 
-func parseInterval(input string, cfg *config) (ParseResult, bool) {
-	left, right, ok := strings.Cut(input, "/")
-	if !ok {
-		return ParseResult{}, false
-	}
-
-	startIsDur := looksLikeDurationOrPeriod(left)
-	endIsDur := looksLikeDurationOrPeriod(right)
-
-	if startIsDur && endIsDur {
-		return invalidResult(input, ErrInvalidFormat, "interval cannot have two duration components",
-			"Use ISO 8601 interval format: start/end, start/duration, or duration/end"), true
-	}
-	var start, end ParseResult
-	var startMatched, endMatched bool
-	if startIsDur {
-		start, startMatched = parseIntervalDuration(input, left), true
-	} else {
-		start, startMatched = parseIntervalBoundary(input, left, "start", cfg)
-	}
-	if endIsDur {
-		end, endMatched = parseIntervalDuration(input, right), true
-	} else {
-		end, endMatched = parseIntervalBoundary(input, right, "end", cfg)
-	}
+func parseInterval(input string, sep int, cfg *config) (ParseResult, bool) {
+	start, startMatched := parseIntervalPart(input, input[:sep], "start", cfg)
+	end, endMatched := parseIntervalPart(input, input[sep+1:], "end", cfg)
 	if !startMatched && !endMatched {
 		return ParseResult{}, false
 	}
@@ -40,6 +17,10 @@ func parseInterval(input string, cfg *config) (ParseResult, bool) {
 	}
 	if end.status == statusInvalid {
 		return end, true
+	}
+	if start.kind == kindDuration && end.kind == kindDuration {
+		return invalidResult(input, ErrInvalidFormat, "interval cannot have two duration components",
+			"Use start/end, start/duration, or duration/end"), true
 	}
 
 	// Fast path: 1x1 resolved endpoints require no candidate slice allocation or sorting.
@@ -181,7 +162,11 @@ func payloadInstant(k kindTag, p parsedPayload) (Instant, bool) {
 	return Instant{}, false
 }
 
-func parseIntervalBoundary(input, part, label string, cfg *config) (ParseResult, bool) {
+func parseIntervalPart(input, part, label string, cfg *config) (ParseResult, bool) {
+	if looksLikeDurationOrPeriod(part) {
+		r := parseDuration(part)
+		return validateIntervalPart(input, "duration", &r), true
+	}
 	if r, ok := parseDateTimeStage(part, cfg); ok {
 		return validateIntervalPart(input, label, &r), true
 	}
@@ -194,11 +179,6 @@ func parseIntervalBoundary(input, part, label string, cfg *config) (ParseResult,
 	return invalidResult(input, ErrInvalidFormat,
 		fmt.Sprintf("invalid interval %s: parse failed", label),
 		"Use ISO 8601 interval format"), false
-}
-
-func parseIntervalDuration(input, part string) ParseResult {
-	r := parseDuration(part)
-	return validateIntervalPart(input, "duration", &r)
 }
 
 func validateIntervalPart(input, label string, r *ParseResult) ParseResult {

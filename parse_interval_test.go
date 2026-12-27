@@ -8,16 +8,26 @@ import (
 func TestParseIntervalRejectsAmbiguousDates(t *testing.T) {
 	t.Parallel()
 	for _, order := range []DateOrder{DateOrderStrict, DateOrderMonthFirst, DateOrderDayFirst} {
-		for _, input := range []string{"PT1H/04/05/2026", "2026-01-01T00:00:00Z/04/05/2026"} {
-			opts := []Option{WithDateOrder(order)}
-			r := Parse(input, opts...)
-			if _, ok := r.Interval(); ok || r.Status() != StatusInvalid || !errors.Is(r.Err(), ErrIncompatibleTypes) {
-				t.Errorf("%s order=%v: status=%s error=%v", input, order, r.Status(), r.Err())
+		for _, tc := range []struct {
+			input string
+			want  error
+		}{
+			{"04/05/2026/PT1H", ErrIncompatibleTypes},
+			{"PT1H/04/05/2026", ErrIncompatibleTypes},
+			{"04/05/2026/2026-01-01T00:00:00Z", ErrIncompatibleTypes},
+			{"2026-01-01T00:00:00Z/04/05/2026", ErrIncompatibleTypes},
+			{"4/5/2026/31/02/2026", ErrIncompatibleTypes},
+			{"31/02/2026/PT1H", ErrInvalidDate},
+			{"PT1H/31/02/2026", ErrInvalidDate},
+		} {
+			r := Parse(tc.input, WithDateOrder(order))
+			if _, ok := r.Interval(); ok || r.Status() != StatusInvalid || !errors.Is(r.Err(), tc.want) || r.Err().Input != tc.input {
+				t.Errorf("%s order=%v: status=%s error=%#v, want %v", tc.input, order, r.Status(), r.Err(), tc.want)
 			}
-			iv, err := ParseInterval(input, opts...)
+			iv, err := ParseInterval(tc.input, WithDateOrder(order))
 			var detail *TimeError
-			if !iv.IsZero() || !errors.Is(err, ErrIncompatibleTypes) || !errors.As(err, &detail) || detail.Input != input || detail.Hint == "" {
-				t.Errorf("%s order=%v: interval=%v error=%v", input, order, iv, err)
+			if !iv.IsZero() || !errors.Is(err, tc.want) || !errors.As(err, &detail) || detail.Input != tc.input || detail.Hint == "" {
+				t.Errorf("%s order=%v: interval=%v error=%#v, want %v", tc.input, order, iv, err, tc.want)
 			}
 		}
 	}
@@ -101,6 +111,11 @@ func TestParse_Interval_InvalidScenarios(t *testing.T) {
 		{name: "malformed end", input: "2026-03-27T00:00:00Z/not-a-date", wantErr: ErrInvalidFormat, wantCode: CodeInvalidFormat},
 		{name: "period is not exact duration", input: "2026-03-27T00:00:00Z/P1D", wantErr: ErrIncompatibleTypes, wantCode: CodeIncompatibleTypes},
 		{name: "two durations", input: "PT1H/PT2H", wantErr: ErrInvalidFormat, wantCode: CodeInvalidFormat},
+		{name: "negative first duration", input: "-PT1H/PT2H", wantErr: ErrInvalidDuration, wantCode: CodeInvalidDuration},
+		{name: "negative second duration", input: "PT1H/-PT2H", wantErr: ErrInvalidDuration, wantCode: CodeInvalidDuration},
+		{name: "first duration overflows", input: "PT999999999999999999999H/PT2H", wantErr: ErrOverflow, wantCode: CodeOverflow},
+		{name: "both durations invalid", input: "-PT1H/PT999999999999999999999H", wantErr: ErrInvalidDuration, wantCode: CodeInvalidDuration},
+		{name: "period before duration", input: "P1D/PT2H", wantErr: ErrIncompatibleTypes, wantCode: CodeIncompatibleTypes},
 		{name: "duration overflow", input: "2026-03-27T00:00:00Z/PT999999999999999999999H", wantErr: ErrOverflow, wantCode: CodeOverflow},
 		{name: "malformed start before duration", input: "not-a-date/PT1H", wantErr: ErrInvalidFormat, wantCode: CodeInvalidFormat},
 		{name: "overflow duration before end", input: "PT999999999999999999999H/2026-03-27T00:00:00Z", wantErr: ErrOverflow, wantCode: CodeOverflow},
@@ -122,6 +137,11 @@ func TestParse_Interval_InvalidScenarios(t *testing.T) {
 			}
 			if r.Err().Input != tc.input || r.Err().Hint == "" {
 				t.Errorf("Parse(%q) error input/hint = %q/%q", tc.input, r.Err().Input, r.Err().Hint)
+			}
+			iv, err := ParseInterval(tc.input, tc.opts...)
+			detail, ok := errors.AsType[*TimeError](err)
+			if !iv.IsZero() || !errors.Is(err, tc.wantErr) || !ok || detail.Code != tc.wantCode || detail.Input != tc.input {
+				t.Errorf("ParseInterval(%q) = %v, %#v, want zero and %v", tc.input, iv, err, tc.wantErr)
 			}
 		})
 	}

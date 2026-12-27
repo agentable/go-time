@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -108,6 +109,9 @@ func TestInstantValidateWireUTCYears(t *testing.T) {
 			var detail *TimeError
 			if !errors.Is(err, ErrOverflow) || !errors.As(err, &detail) || detail.Code != CodeOverflow || detail.Hint == "" {
 				t.Fatalf("UTC year %d: got %v, want ErrOverflow with hint", i.Std().Year(), err)
+			}
+			if want := "year=" + strconv.Itoa(i.Std().Year()); detail.Input != want {
+				t.Errorf("encoding error input = %q, want %q", detail.Input, want)
 			}
 		}
 	}

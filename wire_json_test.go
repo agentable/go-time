@@ -449,6 +449,22 @@ func TestJSONUTCWireDomain(t *testing.T) {
 	} {
 		t.Run(tc.iso, func(t *testing.T) {
 			instant := UnixNano(1)
+			checkOverflow := func(err error) {
+				t.Helper()
+				detail, ok := errors.AsType[*TimeError](err)
+				if !errors.Is(err, ErrOverflow) || !ok || detail.Code != CodeOverflow || detail.Input != tc.iso {
+					t.Fatalf("decode %q = %#v, want overflow with original timestamp", tc.iso, err)
+				}
+				if !strings.Contains(detail.Hint, "UTC") || !strings.Contains(detail.Hint, "0000") || !strings.Contains(detail.Hint, "9999") {
+					t.Errorf("overflow hint %q lacks the supported UTC year range", detail.Hint)
+				}
+			}
+			if tc.overflow {
+				checkOverflow(instant.UnmarshalText([]byte(tc.iso)))
+				if instant != UnixNano(1) {
+					t.Fatal("text overflow changed receiver")
+				}
+			}
 			interval := mustInterval(t, UnixNano(0), UnixNano(1))
 			dt := mustDateTime(mustDate(2026, time.January, 1), mustTime(0, 0, 0), UTC())
 			cases := []struct {
@@ -470,10 +486,7 @@ func TestJSONUTCWireDomain(t *testing.T) {
 				before := mustJSON(t, c.target)
 				err := json.Unmarshal(mustJSON(t, c.value), c.target)
 				if tc.overflow {
-					var detail *TimeError
-					if !errors.Is(err, ErrOverflow) || !errors.As(err, &detail) || detail.Hint == "" {
-						t.Fatalf("decode %v: %v, want overflow with hint", c.value, err)
-					}
+					checkOverflow(err)
 					if after := mustJSON(t, c.target); !bytes.Equal(after, before) {
 						t.Fatal("overflow changed receiver")
 					}

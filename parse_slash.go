@@ -2,21 +2,21 @@ package gotime
 
 import "time"
 
-// scanSlashDate scans 1..2 digits / 1..2 digits / 4 digits without regexes.
-func scanSlashDate(s string) (a, b, year int, ok bool) {
+// scanSlashDate reads a leading slash date. The byte count is zero on failure.
+func scanSlashDate(s string) (a, b, year, n int) {
 	a, i, ok := scan1Or2Digits(s, 0)
 	if !ok || i >= len(s) || s[i] != '/' {
-		return 0, 0, 0, false
+		return 0, 0, 0, 0
 	}
 	b, i, ok = scan1Or2Digits(s, i+1)
-	if !ok || i+5 != len(s) || s[i] != '/' {
-		return 0, 0, 0, false
+	if !ok || i+5 > len(s) || s[i] != '/' {
+		return 0, 0, 0, 0
 	}
 	year, ok = parseFourDigits(s[i+1:])
 	if !ok {
-		return 0, 0, 0, false
+		return 0, 0, 0, 0
 	}
-	return a, b, year, true
+	return a, b, year, i + 5
 }
 
 // parseSlashDate applies an explicit order or counts distinct valid dates.
