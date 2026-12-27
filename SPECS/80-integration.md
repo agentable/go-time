@@ -28,6 +28,25 @@ lexical grammar before translating into `go-time` values:
 the canonical ISO 8601 text (`AppendText` / `String`) or `Nanoseconds()` when
 exactness matters. `Period` has no implicit seconds conversion.
 
+## Calendar events and weather observations
+
+In `America/New_York`, use `LocalDateTime.Resolve` for a calendar entry.
+For an observation with an explicit offset, use `ParseInstant` and
+`Instant.In` or project a Go timestamp with `DateTimeFromStd`.
+
+| Local calendar input | Weather timestamp | Result in New York |
+| --- | --- | --- |
+| `2026-11-01T01:30:00`, first choice | `2026-11-01T01:30:00-04:00` | 01:30 at 05:30 UTC |
+| `2026-11-01T01:30:00`, second choice | `2026-11-01T01:30:00-05:00` | 01:30 at 06:30 UTC |
+| `2026-03-08T02:30:00`, no choice | `2026-03-08T02:30:00-05:00` | Only the observation has an instant. It projects to 03:30 at 07:30 UTC. |
+
+Store the chosen instant and zone together as [`DateTime` JSON](10-domain-model.md#wire-invariants).
+The [round-trip test](../datetime_json_test.go) distinguishes both occurrences.
+After a [rule update](50-timezone.md#zone-identity-and-sources), resolve future
+events tied to a local clock again and check for new gaps or overlaps.
+Keep recorded instants and fixed deadlines unchanged. To display an observation
+under the new rules, project its stored instant into the updated zone.
+
 ## Storage precision
 
 The wire domain permits years `0000..9999` and up to nine fractional-second

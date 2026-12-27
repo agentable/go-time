@@ -239,6 +239,13 @@ func TestZoneResolutionSnapshotBoundaries(t *testing.T) {
 	assertSnapshotResolution(t, fresh, at(-5), []time.Time{at(-65)})
 	assertSnapshotResolution(t, z, at(-5), []time.Time{at(-5), at(5), at(15)})
 
+	// A recorded occurrence keeps its instant even when the new rules change its date.
+	recorded := mustDateTimeFromTime(t, at(5), z)
+	updated := mustDateTimeIn(t, recorded, fresh)
+	if !updated.Instant().Std().Equal(at(5)) || updated.String() != "2026-01-01T01:05:00+01:00" {
+		t.Fatalf("projecting %v with updated rules gave %v, want 01:05 on the next day at %v", recorded, updated, at(5))
+	}
+
 	for _, tc := range []struct {
 		name   string
 		offset int32

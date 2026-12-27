@@ -65,16 +65,37 @@ func TestDateTimeJSONRoundTrip(t *testing.T) {
 	}
 }
 
-func TestDateTimeJSONRoundTripPreservesSecondOccurrence(t *testing.T) {
+func TestDateTimeJSONRoundTripPreservesOccurrences(t *testing.T) {
 	t.Parallel()
 	zone := MustLoadZone("America/New_York")
-	second := mustDateTimeFromTime(t, time.Date(2026, time.November, 1, 6, 30, 0, 0, time.UTC), zone)
-	var got DateTime
-	if err := json.Unmarshal(mustJSON(t, second), &got); err != nil {
-		t.Fatal(err)
+	local := NewLocalDateTime(mustDate(2026, time.November, 1), mustTime(1, 30, 0))
+	choices := local.Resolve(zone).Candidates()
+	if len(choices) != 2 {
+		t.Fatalf("01:30 has %d occurrences, want 2", len(choices))
 	}
-	if !got.Equal(second) || !got.Zone().Equal(zone) {
-		t.Fatalf("reopened %v in %v, want %v in %v", got, got.Zone(), second, zone)
+
+	// An offset selects a specific occurrence. Even a clock reading in
+	// the spring gap identifies an instant when the input has an offset.
+	for _, tc := range []struct {
+		input string
+		want  DateTime
+	}{
+		{"2026-11-01T01:30:00-04:00", choices[0]},
+		{"2026-11-01T01:30:00-05:00", choices[1]},
+		{"2026-03-08T02:30:00-05:00", mustDateTime(mustDate(2026, time.March, 8), mustTime(3, 30, 0), zone)},
+	} {
+		instant, err := ParseInstant(tc.input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		observed := mustDateTimeFromTime(t, instant.Std(), zone)
+		var got DateTime
+		if err := json.Unmarshal(mustJSON(t, observed), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !got.Equal(tc.want) || !got.Zone().Equal(zone) {
+			t.Errorf("reopened %s as %v in %v, want %v in %v", tc.input, got, got.Zone(), tc.want, zone)
+		}
 	}
 }
 
