@@ -185,6 +185,8 @@ to reapply those rules. Encoding a custom zone returns `ErrInvalidZone`.
 
 ## Development
 
-Run `go test ./...` for tests and examples or `task verify` for all checks.
+Run [`task check`](Taskfile.yml) to build, lint and verify dependencies without
+running tests. When tests are enabled, run `task verify` immediately before
+committing to include race tests and executable examples.
 
 [Contributor guide](AGENTS.md) · [Specifications](SPECS/00-overview.md) · [Agentable Commercial License](LICENSE)

@@ -6,14 +6,15 @@ rules and every unresolved alternative until the caller makes a choice.
 
 ## Commands
 
-Run from the module root with the Go version in [go.mod](go.mod).
+Run from the module root with the Go version in [go.mod](go.mod). The
+[Taskfile](Taskfile.yml) uses `GOWORK=off` to check this module in isolation.
 
 | Command | Purpose |
 | --- | --- |
-| `go test ./...` | Check the core, natural input, zone rules and generator |
+| `task check` | Build, lint and verify module dependencies without running tests |
 | `task test` | Run the race-enabled suite and executable examples |
 | `task lint` | Check module tidiness, formatting, vet, and golangci-lint |
-| `task verify` | Download dependencies and run lint, YAML, race and vulnerability checks |
+| `task verify` | Run `task check` plus YAML, race and vulnerability checks |
 
 Use `go fix ./...` or `task deps:update` only for requested source or
 dependency maintenance. Both can change files.
@@ -26,7 +27,10 @@ dependency maintenance. Both can change files.
    compare two relevant references when available and permitted.
 3. Make the smallest complete change. Prefer existing helpers and the Go
    standard library. Keep the module free of external dependencies.
-4. Test the affected behavior, run `task verify` and report failures or skips.
+4. Run `task check` during development. Reserve `task verify` for the final
+   changes immediately before committing, when tests are enabled. If tests
+   are excluded, also skip the `test` job in [Lefthook](lefthook.yml).
+   Report failures or skips.
    Keep examples and specifications aligned with observable behavior.
 
 ## Architecture

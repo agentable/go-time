@@ -37,13 +37,13 @@ vars:
 
 env:
   GOBIN: '{{.GOBIN}}'
+  GOWORK: 'off'
 
 tasks:
   default:
-    desc: Run lint and test
+    desc: List available tasks
     cmds:
-      - task: lint
-      - task: test
+      - task: help
 
   help:
     desc: Show this help message
@@ -67,42 +67,18 @@ tasks:
       - go mod download
 
   deps:update:
-    desc: Update dependencies for the root module and any nested modules
+    desc: Update dependencies in the go-time module
     cmds:
-      - |
-        set -e
-        echo "Updating dependencies..."
-        MODULES=". $(find . -mindepth 2 -name go.mod \
-          -not -path '*/vendor/*' -not -path '*/.*' \
-          -exec dirname {} \; | sort)"
-        for dir in $MODULES; do
-          echo "==> $dir"
-          (
-            cd "$dir"
-            replaced=$(awk '
-              /^replace[[:space:]]+[^(]/ { print $2 }
-              /^replace[[:space:]]*\(/ { f=1; next }
-              f && /^\)/ { f=0; next }
-              f && /=>/ { print $1 }
-            ' go.mod)
-            deps=$(awk '
-              /^require[[:space:]]+[^(]/ { print $2 }
-              /^require[[:space:]]*\(/ { f=1; next }
-              f && /^\)/ { f=0; next }
-              f && !/\/\/ indirect/ && NF >= 2 { print $1 }
-            ' go.mod | while read -r dep; do
-              echo "$replaced" | grep -qxF "$dep" || echo "$dep"
-            done | tr '\n' ' ')
-            if [ -n "$deps" ]; then
-              go get -u $deps
-            fi
-            go mod tidy
-          )
-        done
-        if [ -f go.work ]; then
-          echo "==> go work sync"
-          go work sync
-        fi
+      - go get -u -t ./...
+      - go mod tidy
+
+  check:
+    desc: Build, lint and verify module dependencies without running tests
+    cmds:
+      - go build -mod=readonly ./...
+      - task: lint
+      - go mod verify
+      - go list -mod=readonly -m all >/dev/null
 
   test:
     desc: Run all tests with race detection
@@ -181,13 +157,12 @@ tasks:
     desc: Run go vet
     cmds:
       - echo "Running go vet..."
-      - go vet ./...
+      - go vet -mod=readonly ./...
 
   verify:
     desc: Run all checks without changing tracked files
     cmds:
-      - task: deps
-      - task: lint
+      - task: check
       - task: yamllint
       - task: test
       - task: vuln
