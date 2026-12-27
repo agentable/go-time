@@ -67,7 +67,9 @@ type TimeError struct {
   and JSON, either `Interval` endpoint and the `instant` field of `DateTime`.
   Encoding an out-of-range `Instant` reports the computed UTC year, such as
   `year=10000`.
-- **Atomicity**: Failed decodes never mutate the destination receiver.
+- If a type's decoder returns an error, it leaves its receiver unchanged.
+  For errors detected later by `json.Unmarshal`, see
+  [decoding a value or a document](10-domain-model.md#decoding-a-value-or-a-document).
 
 ## Panics
 

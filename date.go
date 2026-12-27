@@ -39,16 +39,21 @@ func dateFromComponents(year int, month time.Month, day int) Date {
 // DateFromStd extracts the date from a time.Time using its location.
 // It returns ErrOverflow when the projected year is outside 0000..9999.
 func DateFromStd(t time.Time) (Date, error) {
-	y, m, d := t.Date()
-	if y < 0 || y > 9999 {
+	// Time.Date narrows the year to int. On 32-bit systems a distant year
+	// can wrap into the civil range, so check local seconds first.
+	_, offset := t.Zone()
+	utc := InstantFromStd(t).sec
+	local := utc + int64(offset)
+	if local < minWireSec || local > maxWireSec ||
+		(offset > 0 && local < utc) || (offset < 0 && local > utc) {
 		return Date{}, newTimeError(
 			ErrOverflow,
 			"date year is outside the supported civil domain",
-			fmt.Sprintf("year=%d", y),
+			fmt.Sprintf("secondsSinceYearOne=%d offset=%d", utc, offset),
 			"use a time whose projected year is between 0000 and 9999",
 		)
 	}
-	return dateFromComponents(y, m, d), nil
+	return civilFromDays(divFloor64(local, 86400) + civilEpoch01), nil
 }
 
 func dateFromTimeTrusted(t time.Time) Date {

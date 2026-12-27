@@ -188,6 +188,11 @@ original TZif bytes, name and instant separately. Use `LoadZoneFromTZData`
 to reapply those rules. Encoding a custom zone returns `ErrInvalidZone`.
 [Zero values and wire formats](SPECS/10-domain-model.md)
 
+When reloading JSON, [decode into a temporary value](SPECS/10-domain-model.md#decoding-a-value-or-a-document)
+and replace the old value only after the entire document succeeds.
+For [zone keys](SPECS/10-domain-model.md#zone-keys), normalize the zero zone
+to `UTC()` before insertion and lookup. Both encode as `"UTC"`.
+
 ## Development
 
 Run [`task check`](Taskfile.yml) to build, lint and verify dependencies without

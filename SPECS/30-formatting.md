@@ -29,6 +29,11 @@ func DateFromStd(t time.Time) (Date, error)
 func TimeFromStd(t time.Time) Time
 ```
 
+- `DateFromStd`, `DateTimeFromStd` and `Instant.In` check the local year
+  using the offset in effect at that instant before converting the year to
+  `int`. Years outside `0000..9999` return `ErrOverflow` on both 32-bit and
+  64-bit platforms. A local date can be valid while the UTC year is outside
+  that range. In that case projection succeeds and UTC encoding fails.
 - `Date` and `Time` expose public civil components (`Year`/`Month`/`Day` and
   `Hour`/`Minute`/`Second`/`Nanosecond`) without forcing timezone resolution.
 - `Period` exposes exported `Years`, `Months`, and `Days` fields directly.

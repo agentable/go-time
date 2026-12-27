@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	gotime "github.com/agentable/go-time"
 	"github.com/agentable/go-time/internal/zone"
@@ -44,7 +43,8 @@ func WithZone(zone gotime.Zone) Option {
 
 // WithReference sets the reference instant for relative expressions such as
 // "tomorrow" or "next Friday". Relative date and datetime expressions also
-// require [WithZone].
+// require [WithZone]. They return [gotime.ErrOverflow] if the reference
+// projects outside local years 0000..9999.
 func WithReference(ref gotime.Instant) Option {
 	return Option{kind: optionReference, reference: ref}
 }
@@ -74,10 +74,10 @@ func applyOptions(opts []Option) config {
 }
 
 // SupportsLocale reports whether locale activates a supported natural grammar.
-// Locale is matched case-insensitively as a BCP-47 tag (e.g. "en", "en-US",
-// "zh-Hans", "zh-Hant", "ja", "ko", "ar", "hi", "fr", "de", "es", "pt", "ru").
-// Chinese requires an explicit script subtag ("zh-Hans" or "zh-Hant"); bare
-// "zh" returns false.
+// Matching ignores ASCII case and requires a supported prefix such as "en",
+// "zh-Hans" or "zh-Hant". Each additional hyphen-separated subtag must have
+// one to eight ASCII letters or digits. This checks the shape of the suffix
+// without validating the full BCP-47 grammar. Bare "zh" returns false.
 func SupportsLocale(locale string) bool {
 	return lookupLocale(locale) != nil
 }
@@ -104,19 +104,19 @@ func Parse(input, locale string, opts ...Option) gotime.ParseResult {
 		return formal
 	}
 
-	var refDate time.Time
+	var ref gotime.DateTime
+	var refErr error
 	if cfg.referenceSet && cfg.zoneSet {
-		z := cfg.zone
-		if z.IsZero() {
-			z = gotime.UTC()
-		}
-		projected := cfg.reference.Std().In(z.Location())
-		refDate = time.Date(projected.Year(), projected.Month(), projected.Day(), 0, 0, 0, 0, time.UTC)
+		ref, refErr = cfg.reference.In(cfg.zone)
 	}
 
-	res, ok := parseWithSpec(trimmed, refDate, spec)
+	res, ok := parseWithSpec(trimmed, ref.Std(), spec)
 	if !ok {
 		return formal
+	}
+	if res.needsReference && refErr != nil {
+		te, _ := errors.AsType[*gotime.TimeError](refErr)
+		return gotime.NewInvalidResult(input, te)
 	}
 	if res.needsReference && !cfg.referenceSet {
 		return gotime.NewInvalidResult(input, &gotime.TimeError{

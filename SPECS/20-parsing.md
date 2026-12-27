@@ -127,9 +127,14 @@ func ParsePeriod(input, locale string) (gotime.Period, error)
 
 Options (`natural.Option` value struct): `WithZone`, `WithReference`, `WithDateOrder`.
 
-- **Locales (zero external dependencies)**: ASCII case-insensitive BCP-47
-  matching for `ar`, `en`, `hi`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`,
-  `zh-Hans`, and `zh-Hant` (bare `zh` without script is unsupported).
+- **Locales** match `ar`, `en`, `hi`, `ja`, `ko`, `fr`, `de`, `es`, `pt`, `ru`,
+  `zh-Hans` and `zh-Hant` without regard to ASCII case. Chinese requires a
+  script. Each additional hyphen-separated subtag must contain one to eight
+  ASCII letters or digits. For example, `en-AU` and `zh-Hans-u-ca-gregory`
+  match, while `en--US` fails. Full BCP-47 validation is outside this check.
+- **Relative dates** use the reference instant's local calendar day.
+  A projected year outside `0000..9999` returns `ErrOverflow`. Durations
+  such as “in 2 hours” do not depend on the reference day.
 - **Slash-date order** follows the source's format. All locales, including
   `en-US`, `en-GB` and `en-AU`, default to `DateOrderStrict`. For example,
   `13/02/2026` resolves to February 13, while `04/05/2026` yields two candidates.

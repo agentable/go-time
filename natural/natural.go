@@ -161,7 +161,20 @@ func matchesLocalePrefix(locale, prefix string) bool {
 	if len(locale) == len(prefix) {
 		return true
 	}
-	return locale[len(prefix)] == '-' && len(locale) > len(prefix)+1
+	if locale[len(prefix)] != '-' {
+		return false
+	}
+	for part := range strings.SplitSeq(locale[len(prefix)+1:], "-") {
+		if len(part) == 0 || len(part) > 8 {
+			return false
+		}
+		for _, r := range part {
+			if r > unicode.MaxASCII || !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func asciiEqualFold(a, b string) bool {

@@ -52,8 +52,44 @@ for construction and [computation](40-computation.md) for arithmetic.
   projects the instant with the reader's [bundled rules](50-timezone.md#zone-identity-and-sources).
   The object stores no rule version or offset.
   Custom TZif zones cannot be serialized by name and return `ErrInvalidZone`.
-- **Null and atomicity**: JSON `null` resets the destination to its zero value
-  (matching standard Go `TextUnmarshaler` and `encoding/json/v2` conventions).
-  Any decode error (malformed JSON, wrong JSON kind, unknown/duplicate/missing
-  object field, or invalid semantic value) leaves the destination unchanged.
-  Re-encoding a package-generated payload after decode reproduces identical bytes.
+
+## Decoding a value or a document
+
+If `UnmarshalText` or `UnmarshalJSONFrom` returns an error, its receiver stays
+unchanged. In `encoding/json/v2`, `null` resets the value to zero. The outer
+`json.Unmarshal` can still reject trailing data after the receiver has accepted
+the first value. For example, `null {}` can clear a `DateTime` or `Interval`
+before the decoder reports the extra object.
+
+To keep the previous value until the entire document is valid, decode into a
+temporary variable.
+
+```go
+var next gotime.DateTime
+if err := json.Unmarshal(data, &next); err != nil {
+    return err
+}
+current = next
+```
+
+For a stream, call `json.UnmarshalDecode` once per value. See the
+[document and stream examples](../wire_reload_test.go).
+
+## Zone keys
+
+`(Zone{}).Equal(UTC())` is true, yet Go treats them as distinct map keys.
+Both encode as `"UTC"`. Decoding that key yields the named `UTC()` zone.
+Encoding a map that contains both keys returns `jsontext.ErrDuplicateName`
+under the default JSON v2 options. Custom TZif keys return `ErrInvalidZone`.
+
+Normalize zero zones on insertion and lookup. Choose how to handle a
+duplicate when combining maps.
+
+```go
+func key(z gotime.Zone) gotime.Zone {
+    if z.IsZero() {
+        return gotime.UTC()
+    }
+    return z
+}
+```
