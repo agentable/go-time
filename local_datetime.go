@@ -93,8 +93,8 @@ const (
 )
 
 // LocalResolution holds the immutable outcome of resolving a LocalDateTime in a Zone.
-// Up to two matching candidates are stored inline for zero-allocation resolution;
-// rare 3+ overlaps spill into an internal slice.
+// Use [LocalResolution.Only] to require a unique match, or inspect
+// [LocalResolution.Candidates] to choose among repeated local times.
 type LocalResolution struct {
 	status LocalResolutionStatus
 	zone   Zone
@@ -114,8 +114,8 @@ func (r LocalResolution) Zone() Zone { return r.zone }
 // Local returns the unresolved local date-time.
 func (r LocalResolution) Local() LocalDateTime { return r.local }
 
-// Candidates returns a newly allocated slice of matching DateTime values in
-// chronological order. Modifying the returned slice does not affect r.
+// Candidates returns a caller-owned slice of matches in chronological order.
+// It returns nil for a gap or a zero LocalResolution.
 func (r LocalResolution) Candidates() []DateTime {
 	if r.count == 0 {
 		return nil
@@ -183,8 +183,8 @@ func (ldt LocalDateTime) dateTimeAt(z Zone, t time.Time) DateTime {
 	return DateTime{instant: inst, zone: z}
 }
 
-// Only returns the single resolved DateTime, or an error if resolution did not
-// produce exactly one candidate.
+// Only returns the unique match. A gap returns [ErrNonexistentTime], an
+// overlap returns [ErrDuplicateTime], and a zero result returns [ErrInvalidTime].
 func (r LocalResolution) Only() (DateTime, error) {
 	switch r.status {
 	case LocalResolved:

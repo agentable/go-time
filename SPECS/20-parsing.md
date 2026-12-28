@@ -40,9 +40,17 @@ There are two entry layers in `gotime`:
   return `ErrInvalidFormat`.
 - `Period` supports per-component signs (`P+1Y-2M+3D`), but rejects combining a
   leading sign with component signs (`-P-1Y`).
-- Diagnostic `Parse` truncates fractional seconds beyond 9 digits with
-  `WarnTruncatedPrecision`; typed parsers reject truncated precision with
-  `ErrInvalidFormat`.
+- For a valid clock time, date-time or interval endpoint, diagnostic `Parse`
+  truncates fractional seconds after nine digits and reports
+  `WarnTruncatedPrecision`. The matching typed parser returns its zero value
+  and `ErrInvalidFormat` for an otherwise resolved result, even if the tenth
+  digit is zero. Invalid values, ambiguous times and mismatched kinds retain
+  their own errors. [Typed precision cases](../parse_typed_test.go)
+- Clock durations are exact. Only the smallest supplied unit may have a
+  fraction, with at most nine digits. Both `Parse` and `ParseDuration`
+  accept `PT0.000000001S` as one nanosecond and reject `PT0.0000000001S`
+  with `ErrInvalidDuration`. An exact duration outside the signed 64-bit
+  nanosecond range fails with `ErrOverflow`.
 
 ## Options (value type)
 

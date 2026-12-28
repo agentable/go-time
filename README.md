@@ -1,9 +1,18 @@
 # go-time
 
-Parse timestamps, resolve local times, and calculate with elapsed time or
-calendar dates. The core package and optional natural-language parser use
-only the Go standard library.
+Parse timestamps and calculate elapsed time or calendar dates across time zones in Go
 
+## Features
+
+- **[Add elapsed time](#add-24-hours-to-a-timestamp)** to an instant with a known UTC offset.
+- **[Schedule a local event](#keep-the-same-local-time-tomorrow)** and handle skipped or repeated times at daylight saving transitions.
+- **[Resolve ambiguous dates](#let-the-caller-resolve-ambiguity)** by showing candidates or setting the expected date order.
+- **[Interpret relative dates](#read-relative-dates)** using a locale, reference instant and time zone.
+- **[Save a timestamp](#format-and-store-values)** alongside its zone or convert it to a standard Go `time.Time`.
+
+## Install
+
+The core package and the optional `natural` parser use only the standard library.
 Use [Go 1.27.5 or later](go.mod) with access to the private module.
 
 ```sh
@@ -195,8 +204,10 @@ to `UTC()` before insertion and lookup. Both encode as `"UTC"`.
 
 ## Development
 
-Run [`task check`](Taskfile.yml) to build, lint and verify dependencies without
-running tests. When tests are enabled, run `task verify` immediately before
-committing to include race tests and executable examples.
+Run [`task check`](Taskfile.yml) to build, lint and verify dependencies.
 
-[Contributor guide](AGENTS.md) · [Specifications](SPECS/00-overview.md) · [Agentable Commercial License](LICENSE)
+[Contributor guide](AGENTS.md) · [Specifications](SPECS/00-overview.md)
+
+## License
+
+[Agentable Commercial License](LICENSE)

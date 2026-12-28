@@ -63,8 +63,8 @@ func (z Zone) ID() string {
 	return z.rules.ID()
 }
 
-// Location returns the underlying *time.Location for stdlib interop.
-// The zero Zone falls back to time.UTC.
+// Location returns the rule snapshot used by z, or time.UTC for a zero Zone.
+// Loading z.ID() separately with time.LoadLocation may select different rules.
 func (z Zone) Location() *time.Location {
 	return z.rules.Location()
 }
@@ -98,8 +98,8 @@ func (z Zone) AppendText(b []byte) ([]byte, error) {
 	return append(b, id...), nil
 }
 
-// MarshalText encodes the zone identifier as text.
-// The output is deterministic and never depends on time.Now().
+// MarshalText encodes the zone identifier or returns [ErrInvalidZone] for
+// custom rules loaded with [LoadZoneFromTZData].
 func (z Zone) MarshalText() ([]byte, error) {
 	return z.AppendText(nil)
 }

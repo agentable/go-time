@@ -1,5 +1,6 @@
-// Package gotime converts time expressions into precise, compact, computable
-// value objects with zero external dependencies.
+// Package gotime parses time expressions and distinguishes elapsed time
+// from calendar arithmetic. Use [DateTime.Add] to advance by a duration and
+// [DateTime.AddPeriod] to preserve local clock time across a date change.
 //
 // # Parse entry points
 //
@@ -22,10 +23,8 @@
 // [Now] / [NowIn] / [TodayIn] return the current moment or calendar date.
 // There is no zero-argument Today: a calendar date requires an explicit zone.
 //
-// # Panic convention
-//
-// [MustLoadZone] panics only for invalid fixed IANA zone identifiers and is
-// intended for package-level or test-time initialization.
+// Use [LoadZone] for caller input. [MustLoadZone] panics on invalid input
+// and is intended for fixed identifiers in initializers and tests.
 //
 // # Ownership and concurrency
 //
@@ -35,10 +34,9 @@
 // ([ParseResult.Warnings], [ParseResult.Candidates], [Candidate.Warnings],
 // [LocalResolution.Candidates], [Zones]) return fresh caller-owned copies.
 //
-// # Formatting is out of scope
+// # Display formatting
 //
-// Localization and display formatting are intentionally out of scope. Bridge
-// gotime values to an external renderer through [Instant.Std], [DateTime.Std],
+// Pass values to a formatter through [Instant.Std], [DateTime.Std],
 // [Duration.Std], [Interval.StdRange], [Zone.Location], and the public civil
 // accessors on [Date], [Time], and [Period].
 //

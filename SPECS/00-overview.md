@@ -30,7 +30,7 @@ owns interaction, display, storage, and scheduling.
 | Area | Owned paths | Direction |
 | --- | --- | --- |
 | Public value, error, and codec semantics | Root package (`gotime`) | Uses the Go standard library and `internal/zone` |
-| Formal input parsing | Root `scan.go`, `parse*.go` | Drives both diagnostic `Parse` and direct typed parsers |
+| Formal input parsing | [Scanner](../scan.go), [diagnostic parser](../parse.go) and [typed entry points](../parse_typed.go) | Share the input grammar. The [precision rules](20-parsing.md#supported-formal-inputs) distinguish warning-bearing results from typed values. |
 | Optional natural-language parsing | `natural/` | Layers multi-locale grammars on top of `gotime.Parse` and `LocalDateTime.Resolve` |
 | Rule snapshots and resolution | `internal/zone/` | Resolves explicit zone names using the bundled rules. Accepts isolated caller-supplied TZif data. See [zone sources](50-timezone.md#zone-identity-and-sources). |
 | Data generation | `internal/zone/gen/` | Verifies locked inputs in `sources.json` and produces deterministic catalogs |

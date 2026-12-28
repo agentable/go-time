@@ -8,9 +8,6 @@ func Now() Instant { return InstantFromStd(time.Now()) }
 // NowIn returns the current moment projected into zone z as a DateTime.
 func NowIn(z Zone) DateTime { return dateTimeFromTimeTrusted(time.Now(), z) }
 
-// TodayIn returns the current calendar date in zone z.
-//
-// There is no zero-arg Today() helper: a calendar date is only meaningful
-// relative to a zone. Applications that need the host's zone must discover or
-// configure its IANA identifier and pass the resulting Zone explicitly.
+// TodayIn returns the current calendar date in z. A zero Zone selects UTC.
+// To use the host's zone, pass its explicitly loaded IANA zone.
 func TodayIn(z Zone) Date { return dateFromTimeTrusted(time.Now().In(z.Location())) }

@@ -7,9 +7,7 @@ import (
 )
 
 // Interval is a half-open time range [start, end) bounded by two Instants.
-// Interval is zone-free — projection zone for display is the caller's concern;
-// bridge via iv.StdRange() and format outside this package.
-// Arithmetic is UTC-based on the underlying Instants.
+// Arithmetic uses UTC instants. The zero value is an empty interval.
 type Interval struct {
 	start Instant
 	end   Instant
@@ -82,7 +80,7 @@ func (iv Interval) StdRange() (start, end time.Time) {
 func (iv Interval) IsZero() bool { return iv.start.IsZero() && iv.end.IsZero() }
 
 // IsEmpty reports whether iv is a zero-length interval [t, t).
-// Unlike checking Length() == 0, IsEmpty is total and never overflows on long intervals.
+// It compares endpoints directly, even when [Interval.Length] would overflow.
 func (iv Interval) IsEmpty() bool { return iv.start.Equal(iv.end) }
 
 // Equal reports whether iv and other have equal start and end instants.
@@ -96,7 +94,7 @@ func (iv Interval) Contains(i Instant) bool {
 }
 
 // Overlaps reports whether iv and other share any moment.
-// Half-open intervals [a, b) and [b, c) do NOT overlap — they are adjacent.
+// Empty intervals never overlap. Intervals that only touch are adjacent.
 func (iv Interval) Overlaps(other Interval) bool {
 	_, ok := iv.Intersect(other)
 	return ok
@@ -121,8 +119,9 @@ func (iv Interval) Intersect(other Interval) (Interval, bool) {
 }
 
 // Union returns the smallest interval containing both iv and other.
-// Adjacent intervals and empty anchors within either boundary can be unioned.
-// Returns an error if the intervals are disjoint with a gap between them.
+// Adjacent intervals can be joined. An empty interval can be joined when
+// its endpoint lies inside the other interval or on either boundary.
+// A gap between the intervals returns [ErrIntervalsDisjoint].
 func (iv Interval) Union(other Interval) (Interval, error) {
 	if iv.end.Before(other.start) || other.end.Before(iv.start) {
 		return Interval{}, newTimeError(

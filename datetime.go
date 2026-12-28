@@ -12,7 +12,9 @@ type DateTime struct {
 	zone    Zone
 }
 
-// NewDateTime creates a DateTime from a Date, clock Time, and Zone.
+// NewDateTime requires the local date and time to occur exactly once in z.
+// It returns [ErrNonexistentTime] for a gap or [ErrDuplicateTime] for an
+// overlap. Use [LocalDateTime.Resolve] to inspect all matches.
 func NewDateTime(d Date, t Time, z Zone) (DateTime, error) {
 	return NewLocalDateTime(d, t).resolveValidated(z).Only()
 }
@@ -77,8 +79,7 @@ func (dt DateTime) AddPeriod(p Period) (LocalResolution, error) {
 	return NewLocalDateTime(targetDate, TimeFromStd(std)).Resolve(dt.zone), nil
 }
 
-// Sub returns the Duration from other to dt.
-// Use Add for arithmetic — there is no Sub(Duration) form.
+// Sub returns the elapsed time from other to dt, regardless of their zones.
 // It returns ErrOverflow when the exact difference does not fit Duration.
 func (dt DateTime) Sub(other DateTime) (Duration, error) {
 	return dt.instant.Sub(other.instant)
@@ -111,6 +112,8 @@ func (dt DateTime) String() string {
 }
 
 // MarshalJSONTo encodes dt as {"instant":"<RFC3339Nano UTC>","zone":"<IANA id>"}.
+// It returns [ErrInvalidZone] for custom rules because the identifier alone
+// cannot reconstruct the rule snapshot.
 func (dt DateTime) MarshalJSONTo(enc *jsontext.Encoder) error {
 	z := normalizeZone(dt.zone)
 	zoneID, err := z.wireID()
